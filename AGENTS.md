@@ -240,6 +240,37 @@ Fallback para ambíguos: `coloca` → play, `manda` → agenda, `conta` sozinho 
   - `FileName`: `"Artista - Título.ogg"`, fallback `"audio.ogg"` se ambos vazios
 - OGG para WhatsApp: `-c:a libopus -b:a 64k -ar 48000 -ac 1`
 
+### PO Token (HTTP 403 do YouTube) — bgutil
+- Provedor oficial `Brainicism/bgutil-ytdlp-pot-provider` — plugin e servidor
+  **na mesma versão** (pinada em `BGUTIL_VERSION` do `scripts/setup.sh`, hoje 2.0.2)
+- **Plugin:** `bin/yt-dlp-plugins/bgutil-ytdlp-pot-provider.zip` — o yt-dlp
+  carrega zip como pacote via `--plugin-dirs`
+- **Servidor:** `bin/bgutil-pot-server/` (dir `server/` do repo oficial) com
+  deps via `npm ci --omit=dev`. **Nunca usar `deno install` aqui**: o layout de
+  symlinks que ele gera (827 links, 227MB com dev deps) não sobrevive a ZIP de
+  deploy — o `npm ci` gera `node_modules` clássico (93MB, dirs reais) e o
+  Deno resolve normalmente (testado: boot + `/ping` + geração de token)
+- **Boot:** campo `START` do dashboard = `bash scripts/start.sh` (cria
+  `scripts/start.sh`, `chmod +x`). O script: loop de auto-restart de 5s do
+  servidor → healthcheck `/dev/tcp/127.0.0.1:4416` (máx. 30s) → `exec ./Shinobu`.
+  Servidor caindo não derruba o bot; sem servidor o !play fica 403
+- **Comando do servidor:** de dentro de `bin/bgutil-pot-server/`:
+  `../deno run --allow-env --allow-net --allow-ffi=node_modules --allow-read=node_modules src/main.ts --port 4416`
+  (bind só em `127.0.0.1`/`::1` — nunca expor a porta; advisory de RCE da 2.0.0)
+- **Healthcheck:** `GET http://127.0.0.1:4416/ping` → `{"server_uptime":…,"version":"2.0.2"}`
+- **Log:** `storage/bgutil-pot-server.log` (truncado a cada boot do start.sh)
+- **`buildArgs()`:** `--plugin-dirs` só entra se o diretório **existir** — o
+  yt-dlp aborta com `ValueError: Invalid plugin directory` (exit 1) se o path
+  não existir. `--proxy` só entra com `music.proxy`/env `YTDLP_PROXY` preenchido
+- Config: `music.pluginDirs` (default `./bin/yt-dlp-plugins`, env
+  `YTDLP_PLUGIN_DIRS`) e `music.proxy` (env `YTDLP_PROXY`) em `config.yaml`/`.env`
+- PO token **não garante** bypass em IP de data center (aviso do README
+  oficial) — se o 403 persistir, `YTDLP_PROXY` no `.env` (proxy residencial)
+- canvas (geração do token) usa binário pré-compilado com libs embarcadas em
+  `node_modules/canvas/build/Release/` — não exige libs de sistema no container
+- **Atualizar:** trocar `BGUTIL_VERSION` no setup.sh e rodá-lo; nunca misturar
+  versão de plugin e servidor
+
 ### WhatsApp / whatsmeow
 - JID: sempre usar `ToNonAD()` para comparações e logs
 - Grupos: JID termina em `@g.us`; usuários em `@s.whatsapp.net`

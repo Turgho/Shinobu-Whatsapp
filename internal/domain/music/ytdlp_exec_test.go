@@ -266,3 +266,37 @@ func TestBuildArgsFlags(t *testing.T) {
 		t.Fatalf("query deve ser o último argv element: %s", text)
 	}
 }
+
+// O --plugin-dirs só entra quando o diretório existe (o yt-dlp aborta com
+// "Invalid plugin directory" caso contrário) e o --proxy só quando configurado.
+func TestBuildArgsPluginDirsAndProxy(t *testing.T) {
+	pluginDir := t.TempDir()
+	cfg := (&YtdlpExecConfig{
+		PluginDirs: pluginDir,
+		Proxy:      "http://user:pass@10.0.0.1:8080",
+	}).defaults()
+	args := buildArgs(cfg, "https://youtu.be/x", "/t/a.m4a")
+	text := strings.Join(args, " ")
+	for _, want := range []string{"--plugin-dirs " + pluginDir, "--proxy http://user:pass@10.0.0.1:8080"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("args faltam %q em: %s", want, text)
+		}
+	}
+	if args[len(args)-1] != "https://youtu.be/x" {
+		t.Fatalf("query deve ser o último argv element: %s", text)
+	}
+
+	// Diretório inexistente: flag omitida (senão o yt-dlp nem inicia).
+	cfgMissing := (&YtdlpExecConfig{
+		PluginDirs: filepath.Join(t.TempDir(), "nao-existe"),
+	}).defaults()
+	if text := strings.Join(buildArgs(cfgMissing, "q", "/t/a.m4a"), " "); strings.Contains(text, "--plugin-dirs") {
+		t.Fatalf("--plugin-dirs não deve entrar com dir inexistente: %s", text)
+	}
+
+	// Proxy vazio: flag omitida.
+	cfgNoProxy := (&YtdlpExecConfig{PluginDirs: pluginDir}).defaults()
+	if text := strings.Join(buildArgs(cfgNoProxy, "q", "/t/a.m4a"), " "); strings.Contains(text, "--proxy") {
+		t.Fatalf("--proxy não deve entrar sem valor: %s", text)
+	}
+}

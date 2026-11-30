@@ -237,6 +237,19 @@ func buildArgs(cfg *YtdlpExecConfig, query, target string) []string {
 	if cfg.DenoPath != "" {
 		args = append(args, "--js-runtimes", "deno:"+cfg.DenoPath)
 	}
+	// Plugin do PO Token (bgutil, corrige HTTP 403 do YouTube). A flag só
+	// entra se o diretório existir: o yt-dlp aborta com "Invalid plugin
+	// directory" (exit 1) quando o path indicado não existe.
+	if cfg.PluginDirs != "" {
+		if _, err := os.Stat(cfg.PluginDirs); err == nil {
+			args = append(args, "--plugin-dirs", cfg.PluginDirs)
+		}
+	}
+	// Proxy residencial opcional — fallback quando o IP de data center
+	// continua bloqueado mesmo com PO Token válido.
+	if cfg.Proxy != "" {
+		args = append(args, "--proxy", cfg.Proxy)
+	}
 	return append(args, query)
 }
 

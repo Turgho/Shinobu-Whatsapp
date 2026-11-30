@@ -62,6 +62,8 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 		YtdlpPath:    cfg.Music.YtdlpPath,
 		FfmpegPath:   cfg.Music.FfmpegPath,
 		DenoPath:     cfg.Music.DenoPath,
+		PluginDirs:   cfg.Music.PluginDirs,
+		Proxy:        cfg.Music.Proxy,
 		TmpDir:       cfg.Music.TmpDir,
 		CacheDir:     cfg.Music.CacheDir,
 		MaxFileMB:    cfg.Music.MaxFileMB,
@@ -76,6 +78,15 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 		} else {
 			logger.Warn("música: yt-dlp local ausente, usando fallback remoto",
 				zap.String("path", execCfg.YtdlpPath), zap.Error(err))
+		}
+		// Plugin PO Token (bgutil): sem ele o YouTube responde 403 no !play.
+		// O buildArgs tolera a ausência (não passa --plugin-dirs), mas o boot
+		// avisa pra não descobrir só na hora do download.
+		if execCfg.PluginDirs != "" {
+			if _, err := os.Stat(execCfg.PluginDirs); err != nil {
+				logger.Warn("música: plugin PO Token ausente — !play pode falhar com HTTP 403",
+					zap.String("path", execCfg.PluginDirs), zap.Error(err))
+			}
 		}
 	}
 	musicService = music.NewService(musicExec,

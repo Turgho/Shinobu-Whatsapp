@@ -50,6 +50,13 @@ music:
   maxDownloads: 1           # downloads simultâneos (SquareCloud 512MB: manter 1)
   timeoutSec: 240           # timeout por tarefa
   cacheDir: "storage/music-cache" # cache TTL 7 dias ("" desativa)
+  # Plugin PO Token (bgutil) que corrige o HTTP 403 do YouTube — o zip fica
+  # em bin/yt-dlp-plugins/ e o servidor sobe via scripts/start.sh (START do
+  # dashboard). "" desativa a flag --plugin-dirs.
+  pluginDirs: "./bin/yt-dlp-plugins"
+  # Proxy residencial — só se o IP de data center continuar tomando 403
+  # mesmo com PO Token (env YTDLP_PROXY no .env).
+  # proxy: "http://usuario:senha@host:porta"
   # ytdlpPath: "./bin/yt-dlp"    # sobrescritas opcionais
   # ffmpegPath: "./bin/ffmpeg"
   # denoPath: "./bin/deno"       # vazio = usa deno do PATH
