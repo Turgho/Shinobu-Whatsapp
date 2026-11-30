@@ -107,6 +107,9 @@ func Load() (*Config, error) {
 	v.SetDefault("music.ffmpegPath", "./bin/ffmpeg")
 	v.SetDefault("music.denoPath", "./bin/deno")
 
+	// Diretório do plugin PO Token (bgutil) — "" desativa a flag --plugin-dirs.
+	v.SetDefault("music.pluginDirs", "./bin/yt-dlp-plugins")
+
 	// Mapeamento de env vars → chaves viper
 	v.BindEnv("bot.prefix", "COMMAND_PREFIX")
 	v.BindEnv("bot.environment", "ENVIRONMENT")
@@ -121,6 +124,8 @@ func Load() (*Config, error) {
 	v.BindEnv("music.ytdlpPath", "YTDLP_PATH")
 	v.BindEnv("music.ffmpegPath", "FFMPEG_PATH")
 	v.BindEnv("music.denoPath", "DENO_PATH")
+	v.BindEnv("music.pluginDirs", "YTDLP_PLUGIN_DIRS")
+	v.BindEnv("music.proxy", "YTDLP_PROXY")
 	v.BindEnv("music.tmpDir", "MUSIC_TMP_DIR")
 	v.BindEnv("music.cacheDir", "MUSIC_CACHE_DIR")
 	v.BindEnv("music.maxFileMB", "MUSIC_MAX_FILE_MB")
@@ -186,6 +191,8 @@ func Load() (*Config, error) {
 		YtdlpPath:    v.GetString("music.ytdlpPath"),
 		FfmpegPath:   v.GetString("music.ffmpegPath"),
 		DenoPath:     v.GetString("music.denoPath"),
+		PluginDirs:   v.GetString("music.pluginDirs"),
+		Proxy:        v.GetString("music.proxy"),
 		TmpDir:       v.GetString("music.tmpDir"),
 		CacheDir:     v.GetString("music.cacheDir"),
 		MaxFileMB:    viper.GetInt("music.maxFileMB"),
@@ -274,6 +281,8 @@ type MusicConfig struct {
 	YtdlpPath    string `mapstructure:"ytdlpPath"`
 	FfmpegPath   string `mapstructure:"ffmpegPath"`
 	DenoPath     string `mapstructure:"denoPath"`
+	PluginDirs   string `mapstructure:"pluginDirs"`
+	Proxy        string `mapstructure:"proxy"`
 	TmpDir       string `mapstructure:"tmpDir"`
 	CacheDir     string `mapstructure:"cacheDir"`
 	MaxFileMB    int    `mapstructure:"maxFileMB"`

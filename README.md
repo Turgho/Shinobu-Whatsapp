@@ -95,6 +95,10 @@ OWNER_NUMBER=5511999999999
 # Com o processamento LOCAL ativado (padrão), o yt-dlp roda dentro do
 # próprio bot como processo filho; sem MUSIC_SERVER_URL nenhuma dependência externa.
 # MUSIC_SERVER_URL=http://seu-servidor:porta
+
+# Proxy residencial p/ yt-dlp — opcional. Só se o IP de data center da
+# Square Cloud continuar tomando HTTP 403 mesmo com PO Token válido.
+# YTDLP_PROXY=http://usuario:senha@host:porta
 ```
 
 > **JID do dono:** inicie o bot, envie uma mensagem e copie o JID que aparece nos logs. Cole em `usersJID.owner` no `config.yaml`.
@@ -114,6 +118,43 @@ O `!play` executa o `yt-dlp` como processo filho do Go (`internal/domain/music`)
 - Limite de tamanho (25 MB) e classificação de erro: 403, 429, exigência de sign-in, runtime JS ausente, arquivo grande, timeout — cada uma com mensagem clara no WhatsApp.
 - Runtime JS (**Deno ≥ 2.3**) em `bin/deno` é obrigatório: os desafios EJS do YouTube são resolvidos via `yt-dlp-ejs` (embutido no binário oficial).
 - Parâmetros centralizados em `config.example.yaml` (seção `music:`) e envs `MUSIC_*`.
+
+#### PO Token (corrige HTTP 403 do YouTube)
+
+O YouTube bloqueia IPs de data center com `HTTP 403 Forbidden`. O projeto usa o
+provedor oficial [`bgutil-ytdlp-pot-provider`](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)
+(plugin + servidor local na **mesma versão**, hoje `2.0.2`):
+
+- **Plugin:** `bin/yt-dlp-plugins/bgutil-ytdlp-pot-provider.zip` — carregado
+  pelo yt-dlp via `--plugin-dirs` (só entra no argv se o diretório existir).
+- **Servidor:** `bin/bgutil-pot-server/` (fonte `server/` do repo oficial) com
+  dependências instaladas via `npm ci --omit=dev`, rodando com o `./bin/deno`
+  do projeto em `127.0.0.1:4416` (só localhost). O plugin detecta sozinho.
+- **Boot:** o campo `START` do dashboard da Square Cloud deve ser:
+
+  ```text
+  bash scripts/start.sh
+  ```
+
+  O script sobe o servidor em background (loop de auto-restart de 5s), espera
+  o healthcheck na porta 4416 (máx. 30s) e então `exec ./Shinobu` — os sinais
+  do container chegam direto ao bot. Log do servidor em
+  `storage/bgutil-pot-server.log` (truncado a cada boot). Healthcheck manual:
+  `curl http://127.0.0.1:4416/ping`.
+- **Memória:** `MEMORY=512` costuma bastar (1 download por vez). Se o
+  container estourar a RAM no pico (bot + yt-dlp + ffmpeg + servidor Deno),
+  suba para `768` no dashboard.
+- **403 persistindo?** PO token não garante bypass em IP de data center.
+  Configure um proxy residencial no `.env`:
+
+  ```env
+  YTDLP_PROXY=http://usuario:senha@host:porta
+  ```
+
+  (equivale a `music.proxy` no `config.yaml`; vazio = sem proxy)
+- **Atualizar o provider:** altere `BGUTIL_VERSION` em `scripts/setup.sh`
+  (plugin e servidor devem ficar na mesma versão) e rode `./scripts/setup.sh`
+  — ele rebaixa o zip do plugin, o `server/` e reinstala as dependências.
 
 ---
 
@@ -347,7 +388,8 @@ Regras que o código segue (detalhes em `AGENTS.md`):
 ├── cmd/bot/main.go                          # Entry point
 ├── AGENTS.md                                # Contexto do projeto para o OpenCode
 ├── config.example.yaml                      # Modelo de configuração
-├── scripts/setup.sh                         # Instala ffmpeg, webpmux, yt-dlp e deno em ./bin/
+├── scripts/setup.sh                         # Instala ffmpeg, webpmux, yt-dlp, deno e bgutil em ./bin/
+├── scripts/start.sh                         # START do dashboard: servidor PO Token + bot
 ├── go.mod                                   # Módulo: github.com/Turgho/Shinobu-Whatsapp
 │
 ├── assets/

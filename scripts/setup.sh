@@ -46,7 +46,41 @@ cp "libwebp-${WEBP_VERSION}-linux-x86-64/bin/webpmux" bin/
 chmod +x bin/webpmux
 rm -rf "libwebp-${WEBP_VERSION}-linux-x86-64" "libwebp-${WEBP_VERSION}-linux-x86-64.tar.gz"
 
+# bgutil-ytdlp-pot-provider — servidor + plugin PO Token (corrige HTTP 403
+# do YouTube no !play). Plugin e servidor devem estar na MESMA versão.
+BGUTIL_VERSION="2.0.2"
+echo "Instalando bgutil-ytdlp-pot-provider ${BGUTIL_VERSION}..."
+if ! command -v npm >/dev/null 2>&1; then
+    echo "ERRO: 'npm' ausente (necessário p/ dependências do servidor PO Token)" >&2
+    exit 1
+fi
+
+# Plugin (zip no formato que o yt-dlp carrega via --plugin-dirs).
+mkdir -p bin/yt-dlp-plugins
+curl -fsSL -o bin/yt-dlp-plugins/bgutil-ytdlp-pot-provider.zip \
+    "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/${BGUTIL_VERSION}/bgutil-ytdlp-pot-provider.zip"
+
+# Servidor (diretório server/ do repositório na mesma tag).
+rm -rf bin/bgutil-pot-server
+mkdir -p bin/bgutil-pot-server
+curl -fsSL -o /tmp/bgutil-server.tar.gz \
+    "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/refs/tags/${BGUTIL_VERSION}.tar.gz"
+tar -xzf /tmp/bgutil-server.tar.gz -C /tmp
+cp -r "/tmp/bgutil-ytdlp-pot-provider-${BGUTIL_VERSION}/server/." bin/bgutil-pot-server/
+rm -rf "/tmp/bgutil-ytdlp-pot-provider-${BGUTIL_VERSION}" /tmp/bgutil-server.tar.gz
+
+# Dependências de runtime: npm ci --omit=dev (mesmo caminho do Dockerfile
+# oficial). O node_modules clássico gerado aqui não tem symlinks — sobrevive
+# ao ZIP de deploy (o layout do `deno install` usa centenas de symlinks).
+(cd bin/bgutil-pot-server && npm ci --omit=dev --no-audit --no-fund)
+
 echo "Concluído:"
 bin/yt-dlp --version
 bin/ffmpeg -version | head -1
 bin/webpmux -version
+if [ -f bin/bgutil-pot-server/node_modules/canvas/build/Release/canvas.node ]; then
+    echo "bgutil-pot-server ${BGUTIL_VERSION}: ok (canvas pré-compilado)"
+else
+    echo "ERRO: canvas pré-compilado ausente — servidor PO Token não vai funcionar" >&2
+    exit 1
+fi
