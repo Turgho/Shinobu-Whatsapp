@@ -245,6 +245,14 @@ func buildArgs(cfg *YtdlpExecConfig, query, target string) []string {
 			args = append(args, "--plugin-dirs", cfg.PluginDirs)
 		}
 	}
+	// Cookies da conta YouTube — resolve o bot check "Sign in to confirm
+	// you're not a bot" do IP de data center (o PO token não cobre este
+	// estágio). Só entra se o arquivo existir.
+	if cfg.CookiesPath != "" {
+		if _, err := os.Stat(cfg.CookiesPath); err == nil {
+			args = append(args, "--cookies", cfg.CookiesPath)
+		}
+	}
 	// Proxy residencial opcional — fallback quando o IP de data center
 	// continua bloqueado mesmo com PO Token válido.
 	if cfg.Proxy != "" {

@@ -54,6 +54,10 @@ music:
   # em bin/yt-dlp-plugins/ e o servidor sobe via scripts/start.sh (START do
   # dashboard). "" desativa a flag --plugin-dirs.
   pluginDirs: "./bin/yt-dlp-plugins"
+  # Cookies da conta YouTube — resolve o bot check "Sign in to confirm
+  # you're not a bot" do IP de data center (o PO token não cobre esse
+  # estágio). O flag só entra se o arquivo existir; "" desativa.
+  # cookiesPath: "cookies.txt"
   # Proxy residencial — só se o IP de data center continuar tomando 403
   # mesmo com PO Token (env YTDLP_PROXY no .env).
   # proxy: "http://usuario:senha@host:porta"

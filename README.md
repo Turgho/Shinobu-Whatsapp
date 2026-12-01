@@ -156,6 +156,21 @@ provedor oficial [`bgutil-ytdlp-pot-provider`](https://github.com/Brainicism/bgu
   (plugin e servidor devem ficar na mesma versão) e rode `./scripts/setup.sh`
   — ele rebaixa o zip do plugin, o `server/` e reinstala as dependências.
 
+#### Cookies (corrige "Sign in to confirm you're not a bot")
+
+O bot check `Sign in to confirm you're not a bot` acontece na **extração**,
+não no streaming — o PO token não cobre esse estágio. Quem resolve são cookies
+de conta YouTube em formato Netscape:
+
+- O `!play` passa `--cookies <path>` automaticamente se o arquivo existir
+  (`music.cookiesPath`, default `cookies.txt` na raiz; env `MUSIC_COOKIES_PATH`;
+  `""` desativa). Se faltar, o boot avisa.
+- O container já tem um `cookies.txt` (gerado pelo yt-dlp) — ele é ignorado
+  por commit (`.gitignore` + `squarecloud.ignore`), então **nunca vai junto
+  num deploy**: se o app for recriado, suba de novo (`app file write`).
+- Cookies expiram: se o erro voltar, regenere o arquivo com
+  `yt-dlp --cookies-from-browser <browser>` num PC com a conta logada.
+
 ---
 
 ## Execução

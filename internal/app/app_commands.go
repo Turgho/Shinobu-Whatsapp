@@ -63,6 +63,7 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 		FfmpegPath:   cfg.Music.FfmpegPath,
 		DenoPath:     cfg.Music.DenoPath,
 		PluginDirs:   cfg.Music.PluginDirs,
+		CookiesPath:  cfg.Music.CookiesPath,
 		Proxy:        cfg.Music.Proxy,
 		TmpDir:       cfg.Music.TmpDir,
 		CacheDir:     cfg.Music.CacheDir,
@@ -86,6 +87,14 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 			if _, err := os.Stat(execCfg.PluginDirs); err != nil {
 				logger.Warn("música: plugin PO Token ausente — !play pode falhar com HTTP 403",
 					zap.String("path", execCfg.PluginDirs), zap.Error(err))
+			}
+		}
+		// Cookies do YouTube: sem eles o IP de data center cai no bot check
+		// "Sign in to confirm" — o PO token não cobre esse estágio.
+		if execCfg.CookiesPath != "" {
+			if _, err := os.Stat(execCfg.CookiesPath); err != nil {
+				logger.Warn("música: cookies.txt ausente — !play pode cair em bot check do YouTube",
+					zap.String("path", execCfg.CookiesPath), zap.Error(err))
 			}
 		}
 	}

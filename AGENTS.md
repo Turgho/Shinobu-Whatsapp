@@ -262,8 +262,15 @@ Fallback para ambíguos: `coloca` → play, `manda` → agenda, `conta` sozinho 
 - **`buildArgs()`:** `--plugin-dirs` só entra se o diretório **existir** — o
   yt-dlp aborta com `ValueError: Invalid plugin directory` (exit 1) se o path
   não existir. `--proxy` só entra com `music.proxy`/env `YTDLP_PROXY` preenchido
+- **`--cookies` (bot check):** o erro `Sign in to confirm you're not a bot` é
+  do estágio de **extração** — o PO token **não** cobre ele; quem resolve são
+  cookies de conta. `buildArgs` passa `--cookies <path>` só se o arquivo
+  existir (default `cookies.txt` na raiz, env `MUSIC_COOKIES_PATH`; "" desativa).
+  O `cookies.txt` do container veio do notebook, é ignorado por commit
+  (`squarecloud.ignore`) e precisa de upload manual se o app for recriado.
 - Config: `music.pluginDirs` (default `./bin/yt-dlp-plugins`, env
-  `YTDLP_PLUGIN_DIRS`) e `music.proxy` (env `YTDLP_PROXY`) em `config.yaml`/`.env`
+  `YTDLP_PLUGIN_DIRS`), `music.cookiesPath` (default `cookies.txt`, env
+  `MUSIC_COOKIES_PATH`) e `music.proxy` (env `YTDLP_PROXY`) em `config.yaml`/`.env`
 - PO token **não garante** bypass em IP de data center (aviso do README
   oficial) — se o 403 persistir, `YTDLP_PROXY` no `.env` (proxy residencial)
 - canvas (geração do token) usa binário pré-compilado com libs embarcadas em
