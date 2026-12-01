@@ -150,3 +150,59 @@ func TestLoadConfigStickerChanceDefault(t *testing.T) {
 		t.Errorf("default da chance de sticker deveria ser 0.2, veio %v", cfg.Bot.NormalStickerChance)
 	}
 }
+
+// O bloco music precisa ser lido da instância de viper local (v). Num refactor
+// anterior estas chaves eram lidas do viper global, que nunca via o YAML nem
+// os defaults — LocalEnabled ficava sempre false e o !play caía no túnel
+// legado do notebook.
+func TestLoadConfigMusicDoYAML(t *testing.T) {
+	writeConfig(t, minimalConfig+`
+music:
+  localEnabled: false
+  maxFileMB: 30
+  maxDownloads: 2
+  timeoutSec: 120
+`)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("config com bloco music deveria carregar: %v", err)
+	}
+	if cfg.Music.LocalEnabled {
+		t.Error("localEnabled: false no YAML deveria ser respeitado")
+	}
+	if cfg.Music.MaxFileMB != 30 || cfg.Music.MaxDownloads != 2 || cfg.Music.TimeoutSec != 120 {
+		t.Errorf("valores do YAML não leram: %+v", cfg.Music)
+	}
+}
+
+// Sem a chave no YAML, localEnabled assume true (processamento local é o padrão).
+func TestLoadConfigMusicLocalEnabledDefault(t *testing.T) {
+	writeConfig(t, minimalConfig)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("config mínima deveria carregar: %v", err)
+	}
+	if !cfg.Music.LocalEnabled {
+		t.Error("default de localEnabled deveria ser true")
+	}
+	if cfg.Music.MaxFileMB == 0 || cfg.Music.MaxDownloads == 0 || cfg.Music.TimeoutSec == 0 {
+		t.Errorf("defaults de música deveriam ser > 0: %+v", cfg.Music)
+	}
+}
+
+// A env var MUSIC_LOCAL_ENABLED continua sobrepondo o YAML.
+func TestLoadConfigMusicLocalEnabledPorEnv(t *testing.T) {
+	writeConfig(t, minimalConfig)
+
+	t.Setenv("MUSIC_LOCAL_ENABLED", "false")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("config mínima deveria carregar: %v", err)
+	}
+	if cfg.Music.LocalEnabled {
+		t.Error("MUSIC_LOCAL_ENABLED=false deveria desligar o processamento local")
+	}
+}

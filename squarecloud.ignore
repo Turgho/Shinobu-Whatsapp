@@ -1,0 +1,23 @@
+# Estado runtime do container — nunca sobrescrever por commit
+/storage/
+/assets/info/
+
+# Config de produção do container (diverge do local: development) —
+# subir só via `commit --file` quando for intencional
+/config.yaml
+/.env
+/cookies.txt
+
+# Zip de teste/deploy na raiz (o plugin do yt-dlp em bin/ é necessário)
+/*.zip
+
+# Binários de ferramenta já presentes no container (subidos 1 por 1) —
+# commit substitui só arquivos de mesmo nome, então ignorar preserva o vivo
+/bin/deno
+/bin/ffmpeg
+/bin/yt-dlp
+/bin/webpmux
+/bin/shinobu
+
+# node_modules é sempre excluído pela CLI (regra aqui é só documentação)
+/bin/bgutil-pot-server/node_modules/

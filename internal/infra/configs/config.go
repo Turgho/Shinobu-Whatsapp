@@ -187,7 +187,7 @@ func Load() (*Config, error) {
 	cfg.Music = MusicConfig{
 		ServerURL:    v.GetString("music.serverUrl"),
 		APIToken:     v.GetString("music.apiToken"),
-		LocalEnabled: viper.GetBool("music.localEnabled"),
+		LocalEnabled: v.GetBool("music.localEnabled"),
 		YtdlpPath:    v.GetString("music.ytdlpPath"),
 		FfmpegPath:   v.GetString("music.ffmpegPath"),
 		DenoPath:     v.GetString("music.denoPath"),
@@ -195,9 +195,9 @@ func Load() (*Config, error) {
 		Proxy:        v.GetString("music.proxy"),
 		TmpDir:       v.GetString("music.tmpDir"),
 		CacheDir:     v.GetString("music.cacheDir"),
-		MaxFileMB:    viper.GetInt("music.maxFileMB"),
-		MaxDownloads: viper.GetInt("music.maxDownloads"),
-		TimeoutSec:   viper.GetInt("music.timeoutSec"),
+		MaxFileMB:    v.GetInt("music.maxFileMB"),
+		MaxDownloads: v.GetInt("music.maxDownloads"),
+		TimeoutSec:   v.GetInt("music.timeoutSec"),
 	}
 	// Identidade do dono: número vem de OWNER_NUMBER (path legado
 	// "apicalls.owner.number"), JID vem de usersJID.owner (YAML ou
