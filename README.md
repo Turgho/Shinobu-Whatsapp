@@ -183,6 +183,42 @@ Fluxo internamente: `go test` → build estático (`CGO_ENABLED=0`,
 `-trimpath -ldflags "-s -w"`, ~25 MB) com a versão cravada no binário →
 `git add -A` + commit → tag semver → push do branch e da tag.
 
+### Deploy na Square Cloud (CLI)
+
+O deploy padrão continua sendo o **Git deploy** (push em `main` → deploy
+automático). A CLI é o caminho alternativo para updates rápidos sem esperar o
+merge, e é ela que subiu os binários de `bin/` no container:
+
+```bash
+npx --yes @squarecloud/cli@latest auth login   # uma vez (SQUARECLOUD_API_KEY)
+
+npx @squarecloud/cli@latest zip                # só monta o zip local (confira o tamanho)
+npx @squarecloud/cli@latest commit -r          # commita a raiz + reinicia
+npx @squarecloud/cli@latest app status <ID>    # ID em squarecloud.app
+npx @squarecloud/cli@latest app logs <ID>
+```
+
+Duas regras importam mais que tudo:
+
+- **`squarecloud.ignore`** (sintaxe `.gitignore`) define o que **nunca** sobe.
+  O `.gitignore` **não** é lido pela CLI. No bot ele protege `storage/`,
+  `assets/info/`, `config.yaml` (o de produção diverge do local), `.env` e os
+  binários de ferramenta já presentes no container.
+- **Commit substitui só os arquivos de mesmo nome** — o resto que já está no
+  container é preservado. Por isso dá pra ignorar `bin/deno`, `bin/ffmpeg`,
+  `bin/yt-dlp` e `bin/webpmux` sem perdê-los.
+
+Limites e atalhos:
+
+- Zip máximo de **100 MB** — o zip do bot fica em ~9 MB; `node_modules` é
+  sempre excluído pela CLI.
+- `node_modules` não vai no zip da CLI: suba um zip próprio com
+  `commit --file <zip> --path <destino>` (é assim que o `bin/bgutil-pot-server`
+  vai pro container, ~23 MB com dependências) e reinicie com `app restart`.
+- `squarecloud.app` replica os settings vivos do dashboard (`MEMORY`,
+  `START`, etc.) e carrega o `ID=` do app — mudanças de settings continuam no
+  dashboard.
+
 ### Painel de controle (`cmd/shinobu`)
 
 CLI interativa no terminal — empacota status, testes, build e release:
