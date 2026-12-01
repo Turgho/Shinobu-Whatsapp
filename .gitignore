@@ -47,6 +47,10 @@ storage/music-cache/
 config.yaml
 cookies.txt
 
+# ─── Square Cloud (CLI local, não faz parte do repo público) ─────────────────
+squarecloud.app
+squarecloud.ignore
+
 # ─── Arquivos temporários do sticker ─────────────────────────────────────────
 /tmp/sticker-in-*
 /tmp/sticker-out-*
