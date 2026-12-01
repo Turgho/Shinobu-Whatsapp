@@ -300,3 +300,29 @@ func TestBuildArgsPluginDirsAndProxy(t *testing.T) {
 		t.Fatalf("--proxy não deve entrar sem valor: %s", text)
 	}
 }
+
+// O --cookies só entra quando o arquivo existe: sem ele o IP de data center
+// cai no bot check "Sign in to confirm you're not a bot".
+func TestBuildArgsCookies(t *testing.T) {
+	cookies := filepath.Join(t.TempDir(), "cookies.txt")
+	if err := os.WriteFile(cookies, []byte("# Netscape HTTP Cookie File\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := (&YtdlpExecConfig{CookiesPath: cookies}).defaults()
+	if text := strings.Join(buildArgs(cfg, "q", "/t/a.m4a"), " "); !strings.Contains(text, "--cookies "+cookies) {
+		t.Fatalf("--cookies não entrou com arquivo existente: %s", text)
+	}
+
+	// Arquivo ausente: flag omitida (senão o yt-dlp aborta o download todo).
+	cfgMissing := (&YtdlpExecConfig{CookiesPath: filepath.Join(t.TempDir(), "nao-existe.txt")}).defaults()
+	if text := strings.Join(buildArgs(cfgMissing, "q", "/t/a.m4a"), " "); strings.Contains(text, "--cookies") {
+		t.Fatalf("--cookies não deve entrar com arquivo inexistente: %s", text)
+	}
+
+	// Vazio: flag omitida.
+	cfgEmpty := (&YtdlpExecConfig{}).defaults()
+	if text := strings.Join(buildArgs(cfgEmpty, "q", "/t/a.m4a"), " "); strings.Contains(text, "--cookies") {
+		t.Fatalf("--cookies não deve entrar sem valor: %s", text)
+	}
+}

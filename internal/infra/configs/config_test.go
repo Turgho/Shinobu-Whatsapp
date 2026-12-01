@@ -190,6 +190,9 @@ func TestLoadConfigMusicLocalEnabledDefault(t *testing.T) {
 	if cfg.Music.MaxFileMB == 0 || cfg.Music.MaxDownloads == 0 || cfg.Music.TimeoutSec == 0 {
 		t.Errorf("defaults de música deveriam ser > 0: %+v", cfg.Music)
 	}
+	if cfg.Music.CookiesPath != "cookies.txt" {
+		t.Errorf("default de cookiesPath deveria ser cookies.txt, veio %q", cfg.Music.CookiesPath)
+	}
 }
 
 // A env var MUSIC_LOCAL_ENABLED continua sobrepondo o YAML.

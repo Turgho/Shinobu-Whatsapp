@@ -18,6 +18,7 @@ type YtdlpExecConfig struct {
 	TmpDir       string // diretório temporário das tarefas (default: os.TempDir())
 	CacheDir     string // cache de áudio (default: storage/music-cache; vazio = desativado)
 	PluginDirs   string // plugins do yt-dlp (default: ./bin/yt-dlp-plugins; vazio = sem plugin)
+	CookiesPath  string // cookies.txt da conta YouTube anti bot-check (default: ./cookies.txt; vazio = sem cookies)
 	Proxy        string // proxy p/ yt-dlp (default: vazio = sem proxy; env YTDLP_PROXY)
 	MaxFileMB    int    // tamanho máximo do arquivo aceito (default: 24)
 	MaxDownloads int    // downloads simultâneos (default: 1)
