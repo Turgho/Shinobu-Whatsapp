@@ -4,8 +4,8 @@ mkdir -p bin
 
 # Versões fixas: com "latest" cada setup podia trazer um binário
 # diferente do que foi testado (e deno + yt-dlp precisam combinar).
-YTDLP_VERSION="2025.09.25"
-DENO_VERSION="2.4.3"
+YTDLP_VERSION="2026.11.23"
+DENO_VERSION="2.9.8"
 
 echo "Instalando yt-dlp ${YTDLP_VERSION}..."
 curl -L -o bin/yt-dlp \

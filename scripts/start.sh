@@ -33,23 +33,30 @@ attempted=0
 if port_open; then
     echo "[start.sh] pot-server já em 127.0.0.1:${POT_PORT}"
     attempted=1
-elif [ ! -x "$DENO" ] || [ ! -f "$POT_DIR/src/main.ts" ]; then
-    echo "[start.sh] pot-server INDISPONÍVEL (deno ou $POT_DIR ausente) — !play segue com 403"
 else
-    # Subshell em background com loop de auto-restart.
-    (
-        while true; do
-            (cd "$ROOT/$POT_DIR" && DENO_NO_UPDATE_CHECK=1 "$ROOT/$DENO" run \
-                --allow-env --allow-net --allow-ffi=node_modules \
-                --allow-read=node_modules src/main.ts --port "$POT_PORT") \
-                >>"$ROOT/$POT_LOG" 2>&1
-            echo "[start.sh] pot-server caiu ($(date -Iseconds)); reiniciando em 5s" \
-                | tee -a "$ROOT/$POT_LOG"
-            sleep 5
-        done
-    ) &
-    echo "[start.sh] pot-server iniciando em 127.0.0.1:${POT_PORT} (log: $POT_LOG)"
-    attempted=1
+    missing=""
+    [ -x "$DENO" ] || missing="$DENO (execute scripts/setup.sh)"
+    [ -f "$POT_DIR/src/main.ts" ] || missing="${missing:+$missing | }$POT_DIR/src/main.ts (pasta do servidor fora do ZIP)"
+    [ -d "$POT_DIR/node_modules" ] || missing="${missing:+$missing | }$POT_DIR/node_modules (rode npm ci no setup)"
+    if [ -n "$missing" ]; then
+        echo "[start.sh] pot-server INDISPONÍVEL — ausente: $missing"
+        echo "[start.sh] !play segue com HTTP 403 até isso ser corrigido"
+    else
+        # Subshell em background com loop de auto-restart.
+        (
+            while true; do
+                (cd "$ROOT/$POT_DIR" && DENO_NO_UPDATE_CHECK=1 "$ROOT/$DENO" run \
+                    --allow-env --allow-net --allow-ffi=node_modules \
+                    --allow-read=node_modules src/main.ts --port "$POT_PORT") \
+                    >>"$ROOT/$POT_LOG" 2>&1
+                echo "[start.sh] pot-server caiu ($(date -Iseconds)); reiniciando em 5s" \
+                    | tee -a "$ROOT/$POT_LOG"
+                sleep 5
+            done
+        ) &
+        echo "[start.sh] pot-server iniciando em 127.0.0.1:${POT_PORT} (log: $POT_LOG)"
+        attempted=1
+    fi
 fi
 
 # Healthcheck: espera a porta responder (máx. 30s).
