@@ -340,6 +340,13 @@ func (r *Router) Handler(name string) HandlerFunc {
 	return cmd.Handler
 }
 
+func (r *Router) commandTimeout(name string) time.Duration {
+	if timeout := r.commands[name].Meta.Timeout; timeout > 0 {
+		return timeout
+	}
+	return handlerTimeoutCommand
+}
+
 // runMiddlewares executa a cadeia de middlewares em ordem.
 // Se algum retornar false, o pipeline é interrompido.
 func (r *Router) runMiddlewares(cmdName string, evt *events.Message) bool {
@@ -367,8 +374,8 @@ func (r *Router) HandleMessage(evt *events.Message) {
 	// Ambos devem ser ignorados — respostas a status são visíveis publicamente.
 	if evt.Info.Chat.Server == "broadcast" {
 		r.log.Debug("Mensagem de broadcast ignorada",
-			zap.String("chat", evt.Info.Chat.String()),
-			zap.String("sender", evt.Info.Sender.String()),
+			zap.String("chat", evt.Info.Chat.ToNonAD().String()),
+			zap.String("sender", evt.Info.Sender.ToNonAD().String()),
 		)
 		return
 	}
@@ -392,7 +399,7 @@ func (r *Router) HandleMessage(evt *events.Message) {
 	}
 	r.statsMessages.Add(1)
 
-	sender := evt.Info.Sender.String()
+	sender := evt.Info.Sender.ToNonAD().String()
 	senderUser := evt.Info.Sender.User
 	if r.ignoreStore.IsIgnored(sender) || r.ignoreStore.IsIgnored(senderUser) {
 		r.log.Debug("Mensagem ignorada", zap.String("sender", sender))
@@ -503,7 +510,7 @@ func (r *Router) handlePrefixedCommand(evt *events.Message, cmdName string, args
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.ctx(), handlerTimeoutCommand)
+	ctx, cancel := context.WithTimeout(r.ctx(), r.commandTimeout(cmdName))
 	defer cancel()
 
 	if !r.acquireSlot() {
@@ -612,7 +619,7 @@ func (r *Router) dispatchBatch(cmdName string, args []string, items []*events.Me
 		zap.Int("items", len(items)),
 	)
 
-	ctx, cancel := context.WithTimeout(r.ctx(), handlerTimeoutCommand)
+	ctx, cancel := context.WithTimeout(r.ctx(), r.commandTimeout(cmdName))
 	defer cancel()
 
 	start := time.Now()
@@ -633,7 +640,7 @@ func (r *Router) dispatchBatch(cmdName string, args []string, items []*events.Me
 
 // eventFields retorna campos de log comuns extraídos de um evento.
 func eventFields(evt *events.Message) []zap.Field {
-	chat := evt.Info.Chat.String()
+	chat := evt.Info.Chat.ToNonAD().String()
 	sender := evt.Info.Sender.ToNonAD().String()
 	return []zap.Field{
 		zap.String("sender", sender),

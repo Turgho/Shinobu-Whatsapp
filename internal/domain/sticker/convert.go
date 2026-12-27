@@ -5,17 +5,22 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
+	"strconv"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/ffmpeg"
+	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/webpmux"
 )
 
-// ConvertToWebP converte os bytes de entrada (imagem ou vídeo) em WebP
-// usando ffmpeg e retorna os bytes do arquivo resultante.
-//
-// Para imagens estáticas: redimensiona e corta centralizado para 512×512.
-// Para vídeos/gifs animados: idem, limitado a 10 segundos e 15fps
-// (limites do WhatsApp para stickers animados).
+const (
+	maxStaticBytes   = 100 << 10
+	maxAnimatedBytes = 500 << 10
+)
+
+// A taxa zero indica imagem estática. Reduzimos a qualidade antes dos FPS.
+type webpProfile struct{ quality, fps int }
+
+// ConvertToWebP gera uma figurinha de 512×512 com até 10 segundos.
+// O limite de tamanho inclui os metadados adicionados pelo WebPMux.
 func ConvertToWebP(ctx context.Context, data []byte, ext string, animated bool) ([]byte, error) {
 	tmpIn, err := os.CreateTemp("", "sticker-in-*"+ext)
 	if err != nil {
@@ -27,7 +32,9 @@ func ConvertToWebP(ctx context.Context, data []byte, ext string, animated bool) 
 		tmpIn.Close()
 		return nil, fmt.Errorf("sticker/convert: erro ao gravar mídia de entrada: %w", err)
 	}
-	tmpIn.Close()
+	if err := tmpIn.Close(); err != nil {
+		return nil, fmt.Errorf("fechar entrada: %w", err)
+	}
 
 	// Nome único por requisição: um nome derivado do PID colidia entre
 	// "!sticker" simultâneos (mesmo arquivo sobrescrito pelo ffmpeg -y).
@@ -36,64 +43,60 @@ func ConvertToWebP(ctx context.Context, data []byte, ext string, animated bool) 
 		return nil, fmt.Errorf("sticker/convert: erro ao criar arquivo temporário de saída: %w", err)
 	}
 	tmpOut := tmpOutFile.Name()
-	tmpOutFile.Close()
 	defer os.Remove(tmpOut)
-
-	if err := runFFmpeg(ctx, tmpIn.Name(), tmpOut, animated); err != nil {
-		return nil, err
+	if err := tmpOutFile.Close(); err != nil {
+		return nil, fmt.Errorf("fechar saída: %w", err)
 	}
 
-	out, err := os.ReadFile(tmpOut)
-	if err != nil {
-		return nil, fmt.Errorf("sticker/convert: erro ao ler webp gerado: %w", err)
+	limit := maxStaticBytes
+	profiles := []webpProfile{{80, 0}, {50, 0}, {25, 0}, {10, 0}}
+	if animated {
+		limit = maxAnimatedBytes
+		profiles = []webpProfile{{35, 10}, {18, 10}, {15, 5}, {10, 2}}
 	}
-
-	return out, nil
+	for _, profile := range profiles {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := runFFmpeg(ctx, tmpIn.Name(), tmpOut, profile); err != nil {
+			return nil, err
+		}
+		info, err := os.Stat(tmpOut)
+		if err != nil {
+			return nil, fmt.Errorf("validar figurinha: %w", err)
+		}
+		if info.Size() > int64(limit) {
+			continue
+		}
+		if info.Size() == 0 {
+			return nil, fmt.Errorf("figurinha vazia")
+		}
+		out, err := os.ReadFile(tmpOut)
+		if err != nil {
+			return nil, fmt.Errorf("ler figurinha: %w", err)
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("figurinha excede %d KiB após compressão", limit>>10)
 }
 
-// runFFmpeg executa o ffmpeg com os argumentos corretos para cada tipo de mídia.
-func runFFmpeg(ctx context.Context, input, output string, animated bool) error {
-	// Redimensiona cobrindo 512×512 inteiro e corta o excesso centralizado.
-	scaleFilter := "scale=512:512:force_original_aspect_ratio=increase," +
-		"crop=512:512"
-
-	var args []string
-
-	if animated {
-		args = []string{
-			"-ss", "0",
-			"-t", "10",
-			"-i", input,
-			"-vf", scaleFilter + ",fps=10",
-			"-vcodec", "libwebp",
-			"-loop", "0",
-			"-compression_level", "6",
-			"-q:v", "35",
-			"-threads", "2",
-			"-an",
-			"-y",
-			output,
-		}
+func runFFmpeg(ctx context.Context, input, output string, profile webpProfile) error {
+	filter := "scale=512:512:force_original_aspect_ratio=increase,crop=512:512"
+	args := []string{"-loglevel", "error", "-i", input, "-an"}
+	if profile.fps > 0 {
+		filter = fmt.Sprintf("fps=%d,", profile.fps) + filter
+		args = append(args, "-t", "10", "-frames:v", strconv.Itoa(10*profile.fps), "-loop", "0")
 	} else {
-		args = []string{
-			"-i", input,
-			"-vf", scaleFilter,
-			"-vcodec", "libwebp",
-			"-frames:v", "1",
-			"-compression_level", "6",
-			"-q:v", "80",
-			"-threads", "1",
-			"-y",
-			output,
-		}
+		args = append(args, "-frames:v", "1")
 	}
-
+	args = append(args, "-vf", filter, "-vcodec", "libwebp", "-compression_level", "6",
+		"-q:v", strconv.Itoa(profile.quality), "-threads", "2", "-y", output)
 	var stderr bytes.Buffer
 	cmd := ffmpeg.FfmpegCmd(ctx, args...)
 	cmd.Stderr = &stderr
 
 	if err := ffmpeg.RunLowPriority(cmd); err != nil {
-		return fmt.Errorf("sticker/convert: ffmpeg falhou: %w\n%s", err, stderr.String())
+		return fmt.Errorf("sticker/convert: ffmpeg falhou: %w: %.1024s", err, stderr.String())
 	}
 
 	if err := injectStickerMeta(ctx, output, "𝕯𝖗𝖆𝖒𝖆𝖙𝖍𝖚𝖗𝖌𝖔 14991791379", "𝑺𝒉𝒊𝒏𝒐𝒃𝒖 🦇"); err != nil {
@@ -131,27 +134,5 @@ func injectStickerMeta(ctx context.Context, webpPath, author, pack string) error
 
 	exif := append(exifAttr, jsonBytes...)
 
-	tmpExif, err := os.CreateTemp("", "*.exif")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmpExif.Name())
-	tmpExif.Write(exif)
-	tmpExif.Close()
-
-	tmpOut := webpPath + ".tmp.webp"
-	// CommandContext: se o pedido for cancelado (timeout do handler), o
-	// webpmux morre junto — antes ele ficava órfão rodando.
-	cmd := exec.CommandContext(ctx, "./bin/webpmux",
-		"-set", "exif", tmpExif.Name(),
-		webpPath, "-o", tmpOut,
-	)
-	cmd.SysProcAttr = ffmpeg.LowPriorityProc() // webpmux também com prioridade baixa
-
-	if out, err := cmd.CombinedOutput(); err != nil {
-		os.Remove(tmpOut)
-		return fmt.Errorf("webpmux: %w\n%s", err, string(out))
-	}
-
-	return os.Rename(tmpOut, webpPath)
+	return webpmux.SetEXIF(ctx, webpPath, exif)
 }

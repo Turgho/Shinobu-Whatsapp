@@ -43,6 +43,8 @@ func TestIsMentioned(t *testing.T) {
 		{"prefixo não casa", "shinobuzinho", false},
 		{"sufixo não casa", "oshinobu", false},
 		{"no meio da frase", "oi shinobu tudo bem", true},
+		{"segunda ocorrência isolada", "shinobuzinho, shinobu", true},
+		{"acentuação", "áshinobu", false},
 		{"palavra diferente", "kafka", false},
 		{"menção por JID", "falta com " + botJID, true},
 	}
@@ -51,16 +53,5 @@ func TestIsMentioned(t *testing.T) {
 		if got := isMentioned(c.msg, botJID); got != c.want {
 			t.Errorf("%s: isMentioned(%q) = %v, esperava %v", c.nome, c.msg, got, c.want)
 		}
-	}
-}
-
-func TestTruncateRunes(t *testing.T) {
-	// cortar por rune (nada de partir um caractere UTF-8)
-	msg := "🌸🌸🌸"
-	if got := truncateRunes(msg, 2); got != "🌸🌸…" {
-		t.Errorf("truncateRunes = %q", got)
-	}
-	if got := truncateRunes("ab", 5); got != "ab" {
-		t.Errorf("truncateRunes não deveria alterar texto curto: %q", got)
 	}
 }

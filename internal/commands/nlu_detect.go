@@ -2,9 +2,11 @@ package commands
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/integration/whatsapp"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"go.uber.org/zap"
 )
@@ -30,7 +32,7 @@ var groupNLDirectAddress = []string{
 //   - false (default): só dispara se Shinobu foi mencionada explicitamente
 //   - true: ativa heurísticas adicionais (pergunta, verbos de intenção, endereçamento direto)
 func (r *Router) isNLApplicable(evt *events.Message, msg string) bool {
-	chat := evt.Info.Chat.String()
+	chat := evt.Info.Chat.ToNonAD().String()
 	isGroup := strings.HasSuffix(chat, "@g.us")
 	if !isGroup {
 		return true
@@ -52,9 +54,7 @@ func (r *Router) isNLApplicable(evt *events.Message, msg string) bool {
 	if !r.nlpGroupTrigger {
 		r.log.Debug("NLU ignorado em grupo: Shinobu não mencionada",
 			zap.String("chat", chat),
-			// Trunca por runes (nada de cortar um caractere UTF-8 no meio)
-			// e não loga o texto inteiro (PII).
-			zap.String("msg", truncateRunes(msg, 40)),
+			zap.Int("message_bytes", len(msg)),
 		)
 		return false
 	}
@@ -113,15 +113,18 @@ func (r *Router) isReplyToBot(evt *events.Message) bool {
 		return false
 	}
 
-	botID := r.botJID
-	if botID == "" && r.client.Store != nil && r.client.Store.ID != nil {
-		botID = r.client.Store.ID.ToNonAD().String()
-	}
-	if botID == "" {
+	jid, err := types.ParseJID(participant)
+	if err != nil || jid.User == "" {
 		return false
 	}
-
-	return strings.Contains(participant, strings.Split(botID, "@")[0])
+	jid = jid.ToNonAD()
+	if jid.String() == r.botJID {
+		return true
+	}
+	if r.client == nil || r.client.Store == nil {
+		return false
+	}
+	return jid == r.client.Store.GetJID().ToNonAD() || jid == r.client.Store.GetLID().ToNonAD()
 }
 
 // isMentioned verifica se a mensagem menciona a Shinobu como palavra isolada
@@ -137,30 +140,16 @@ func isMentioned(msg, botJID string) bool {
 	return false
 }
 
-// truncateRunes corta o texto no limite de runes.
-func truncateRunes(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	return string(runes[:max]) + "…"
-}
-
 // wordMatch verifica se word aparece como palavra isolada em s.
 // Palavra isolada: precedida e seguida por espaço, início ou fim da string,
 // ou por caractere não-alfabético (ex: pontuação).
 func wordMatch(s, word string) bool {
-	idx := strings.Index(s, word)
-	if idx == -1 {
-		return false
+	for _, part := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if part == word {
+			return true
+		}
 	}
-	before := idx == 0 || !isLetter(rune(s[idx-1]))
-	after := idx+len(word) >= len(s) || !isLetter(rune(s[idx+len(word)]))
-	return before && after
-}
-
-func isLetter(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+	return false
 }
 
 // isBareMention verifica se a mensagem, após remover o nome do bot, não

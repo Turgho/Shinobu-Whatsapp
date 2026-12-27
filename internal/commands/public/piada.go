@@ -35,9 +35,9 @@ func PiadaCommand(
 
 	if aiCfg.TavilyKey != "" {
 		query := piadaQueries[rand.Intn(len(piadaQueries))]
-		result, err := ia.SearchWeb(ctx, aiCfg.HTTPClient, aiCfg.TavilyKey, query)
-		if err == nil && result != "" {
-			webContext = result
+		result, err := aiCfg.Search(ctx, query)
+		if err == nil && result.Context != "" {
+			webContext = result.Context
 		}
 	}
 
@@ -54,7 +54,7 @@ func PiadaCommand(
 		}
 	}
 
-	answer, err := ia.QuickChat(ctx, aiCfg.HTTPClient, aiCfg.GroqURL, aiCfg.GroqKey, ia.ModelContinuous, msgs, 0.85, 150)
+	answer, err := aiCfg.QuickChat(ctx, ia.ModelContinuous, msgs, 0.85, 150)
 	if err != nil {
 		return whatsapp.Reply(ctx, client, evt, msgPiadaFail)
 	}

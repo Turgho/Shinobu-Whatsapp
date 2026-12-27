@@ -11,106 +11,70 @@ import (
 	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/ffmpeg"
 )
 
-// EmbedMetadata insere capa e título no arquivo de áudio via ffmpeg.
-// Retorna o áudio modificado ou o original se falhar (metadata é opcional).
-func EmbedMetadata(audioData []byte, ext, title string) ([]byte, error) {
-	inputPath, err := writeTempAudio(audioData, ext)
+// PrepareTrack produz um documento OGG com nome e miniatura opcional.
+// A entrada usa arquivo para permitir busca em M4A com índice no fim.
+func PrepareTrack(ctx context.Context, audio []byte, ext, query string) ([]byte, string, []byte, error) {
+	path, err := writeTempFile("audio", ext, audio)
 	if err != nil {
-		return audioData, nil
+		return nil, "", nil, fmt.Errorf("preparar áudio: %w", err)
 	}
-	defer os.Remove(inputPath)
-
-	coverArt := extractCoverArt(inputPath)
-	outputPath := inputPath + ".out." + ext
-	defer os.Remove(outputPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	args := []string{"-i", inputPath}
-
-	if coverArt != nil {
-		coverPath, err := writeCoverTemp(coverArt)
-		if err == nil {
-			defer os.Remove(coverPath)
-			args = append(args, "-i", coverPath)
+	defer os.Remove(path)
+	name := strings.TrimSpace(query)
+	if name == "" || strings.Contains(name, "://") {
+		name = "audio"
+	}
+	name = strings.Map(func(r rune) rune {
+		if r < ' ' || r == '/' || r == '\\' {
+			return '-'
+		}
+		return r
+	}, name)
+	if runes := []rune(name); len(runes) > 60 {
+		name = string(runes[:60])
+	}
+	var args []string
+	if name != "audio" {
+		args = append(args, "-metadata", "title="+cleanTrackTitle(name))
+		if artist := extractArtist(name); artist != "" {
+			args = append(args, "-metadata", "artist="+artist)
 		}
 	}
-
-	args = append(args, "-map", "0:a")
-	if coverArt != nil {
-		args = append(args, "-map", "1")
-	}
-	args = append(args, "-c:a", "copy")
-
-	// embed cover as attached picture if present
-	if coverArt != nil {
-		args = append(args, "-disposition:v", "attached_pic")
-	}
-
-	artist := extractArtist(title)
-	cleanTitle := cleanTrackTitle(title)
-
-	if artist != "" {
-		args = append(args, "-metadata", fmt.Sprintf("artist=%s", artist))
-	}
-	if cleanTitle != "" {
-		args = append(args, "-metadata", fmt.Sprintf("title=%s", cleanTitle))
-	}
-
-	args = append(args, "-y", outputPath)
-
-	var stderr bytes.Buffer
-	cmd := ffmpeg.FfmpegCmd(ctx, args...)
-	cmd.Stderr = &stderr
-
-	if err := ffmpeg.RunLowPriority(cmd); err != nil {
-		return audioData, nil
-	}
-
-	out, err := os.ReadFile(outputPath)
+	data, err := encodeOpus(ctx, path, args...)
 	if err != nil {
-		return audioData, nil
+		return nil, "", nil, err
 	}
-
-	return out, nil
+	return data, name + ".ogg", extractCoverArt(ctx, path), nil
 }
 
-// extractCoverArt extrai thumbnail JPEG do áudio. Retorna nil se falhar.
-func extractCoverArt(audioPath string) []byte {
-	tmpFile, err := os.CreateTemp("", "cover-*.jpg")
-	if err != nil {
-		return nil
-	}
-	tmpPath := tmpFile.Name()
-	tmpFile.Close()
-	defer os.Remove(tmpPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	cmd := ffmpeg.FfmpegCmd(ctx,
-		"-i", audioPath,
-		"-an",
-		"-vcodec", "mjpeg",
-		"-vframes", "1",
-		"-y",
-		tmpPath,
-	)
-
-	var stderr bytes.Buffer
+// encodeOpus usa os mesmos parâmetros em documentos e efeitos de voz.
+func encodeOpus(ctx context.Context, input string, options ...string) ([]byte, error) {
+	args := []string{"-loglevel", "error", "-i", input, "-map", "0:a:0", "-vn"}
+	args = append(args, options...)
+	args = append(args, "-c:a", "libopus", "-b:a", "64k", "-ar", "48000", "-ac", "1", "-f", "ogg", "pipe:1")
+	cmd := ffmpeg.FfmpegCmd(ctx, args...)
+	var out, stderr bytes.Buffer
+	cmd.Stdout = &out
 	cmd.Stderr = &stderr
+	if err := ffmpeg.RunLowPriority(cmd); err != nil {
+		return nil, fmt.Errorf("ffmpeg opus: %w: %.512s", err, stderr.String())
+	}
+	if !bytes.HasPrefix(out.Bytes(), []byte("OggS")) {
+		return nil, fmt.Errorf("ffmpeg: OGG inválido")
+	}
+	return out.Bytes(), nil
+}
 
+// extractCoverArt é opcional. Sem capa, o documento continua válido.
+func extractCoverArt(ctx context.Context, path string) []byte {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := ffmpeg.FfmpegCmd(ctx, "-loglevel", "error", "-i", path, "-an", "-vf", "scale=240:240:force_original_aspect_ratio=decrease", "-vcodec", "mjpeg", "-vframes", "1", "-f", "image2pipe", "pipe:1")
+	var out bytes.Buffer
+	cmd.Stdout = &out
 	if err := ffmpeg.RunLowPriority(cmd); err != nil {
 		return nil
 	}
-
-	data, err := os.ReadFile(tmpPath)
-	if err != nil {
-		return nil
-	}
-
-	return data
+	return out.Bytes()
 }
 
 // writeTempFile cria um arquivo temporário `/tmp/<pattern>-<rand>.<ext>`
@@ -125,17 +89,11 @@ func writeTempFile(pattern, ext string, data []byte) (string, error) {
 		os.Remove(f.Name())
 		return "", err
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", fmt.Errorf("fechar áudio: %w", err)
+	}
 	return f.Name(), nil
-}
-
-// writeTempAudio salva dados de áudio em arquivo temporário.
-func writeTempAudio(data []byte, ext string) (string, error) {
-	return writeTempFile("audio", ext, data)
-}
-
-func writeCoverTemp(data []byte) (string, error) {
-	return writeTempFile("cover", "jpg", data)
 }
 
 // extractArtist tenta separar "artista - música" de uma query.

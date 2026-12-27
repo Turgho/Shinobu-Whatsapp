@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
-	"unicode/utf8"
+	"time"
 )
 
 const (
 	tavilyURL       = "https://api.tavily.com/search"
-	maxContentChars = 900
+	maxContentChars = 400
 	maxResults      = 6
 )
 
@@ -39,11 +40,14 @@ type tavilyResponse struct {
 	} `json:"results"`
 }
 
-func searchWeb(ctx context.Context, httpClient *http.Client, apiKey, query string) (string, error) {
+func searchWeb(ctx context.Context, httpClient *http.Client, apiKey, query string) (WebResults, error) {
 	if apiKey == "" {
-		return "", fmt.Errorf("TAVILY_API_KEY não configurada")
+		return WebResults{}, fmt.Errorf("TAVILY_API_KEY não configurada")
 	}
 
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 10 * time.Second}
+	}
 	lowerQuery := strings.ToLower(query)
 
 	req := tavilyRequest{
@@ -70,58 +74,60 @@ func searchWeb(ctx context.Context, httpClient *http.Client, apiKey, query strin
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		return "", fmt.Errorf("tavily: marshal: %w", err)
+		return WebResults{}, fmt.Errorf("tavily: marshal: %w", err)
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, tavilyURL, bytes.NewBuffer(body))
 	if err != nil {
-		return "", fmt.Errorf("tavily: request: %w", err)
+		return WebResults{}, fmt.Errorf("tavily: request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
-		return "", fmt.Errorf("tavily: http: %w", err)
+		return WebResults{}, fmt.Errorf("tavily: http: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("tavily: status %d", resp.StatusCode)
+		return WebResults{}, fmt.Errorf("tavily: status %d", resp.StatusCode)
 	}
 
 	var result tavilyResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("tavily: decode: %w", err)
+		return WebResults{}, fmt.Errorf("tavily: decode: %w", err)
 	}
 
 	return formatResults(result), nil
 }
 
-// formatResults monta o contexto web como bloco de texto: resumo + fontes ranqueadas.
-// Filtra resultados com score < 0.3 e trunca conteúdo longo para 900 caracteres.
-func formatResults(result tavilyResponse) string {
+// Só considera a pesquisa útil quando há fontes acima do corte.
+// Limita o resumo para reservar espaço às fontes no contexto da conversa.
+func formatResults(result tavilyResponse) WebResults {
+	var results WebResults
 	var sb strings.Builder
-
-	if result.Answer != "" {
-		sb.WriteString("Resumo: ")
-		sb.WriteString(result.Answer)
-		sb.WriteString("\n\n")
-	}
-
-	sb.WriteString("Fontes:\n")
-	for i, r := range result.Results {
-		if r.Score < 0.3 {
+	n := 0
+	for _, r := range result.Results {
+		content := strings.TrimSpace(r.Content)
+		if r.Score < 0.3 || content == "" || strings.TrimSpace(r.URL) == "" {
 			continue
 		}
-
-		content := r.Content
-		if utf8.RuneCountInString(content) > maxContentChars {
-			runes := []rune(content)
-			content = string(runes[:maxContentChars]) + "…"
+		link, err := url.Parse(r.URL)
+		if err != nil || link.Hostname() == "" || link.User != nil || (link.Scheme != "http" && link.Scheme != "https") {
+			continue
 		}
-
-		fmt.Fprintf(&sb, "[%d] %s\n%s\n(%s)\n\n", i+1, r.Title, content, r.URL)
+		if n == 0 {
+			if answer := strings.TrimSpace(result.Answer); answer != "" {
+				fmt.Fprintf(&sb, "Resumo: %s\n\n", truncateText(answer, 280))
+			}
+			sb.WriteString("Fontes:\n")
+		}
+		if len(results.links) < 2 && len(r.URL) <= 300 && (len(results.links) == 0 || results.links[0] != r.URL) {
+			results.links = append(results.links, r.URL)
+		}
+		n++
+		fmt.Fprintf(&sb, "[%d] %s\n(%s)\n%s\n\n", n, truncateText(r.Title, 100), link.Hostname(), truncateText(content, maxContentChars))
 	}
-
-	return strings.TrimSpace(sb.String())
+	results.Context = strings.TrimSpace(sb.String())
+	return results
 }

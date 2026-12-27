@@ -18,7 +18,7 @@ func NoticiaCommand(
 	ctx context.Context,
 	client *whatsmeow.Client,
 	evt *events.Message,
-	_ []string,
+	args []string,
 	aiCfg *ia.Config,
 	loc *time.Location,
 ) error {
@@ -26,20 +26,21 @@ func NoticiaCommand(
 		return whatsapp.Reply(ctx, client, evt, msgNoticiaFail)
 	}
 
-	webContext, err := ia.SearchWeb(ctx, aiCfg.HTTPClient, aiCfg.TavilyKey, "principais notícias do Brasil hoje")
-	if err != nil || webContext == "" {
+	query := ia.NewsQuery(strings.Join(args, " "))
+	results, err := aiCfg.Search(ctx, query)
+	if err != nil || results.Context == "" {
 		return whatsapp.Reply(ctx, client, evt, msgNoticiaFail)
 	}
 
 	system := msgNoticiaSystem
-	user := fmt.Sprintf("Resuma estas notícias:\n\n%s", webContext)
+	user := fmt.Sprintf("Tema: %s\n\n%s", query, results.Context)
 
 	msgs := []history.IAMessage{
 		{Role: "system", Content: system},
 		{Role: "user", Content: user},
 	}
 
-	answer, err := ia.QuickChat(ctx, aiCfg.HTTPClient, aiCfg.GroqURL, aiCfg.GroqKey, ia.ModelElaborate, msgs, 0.2, 350)
+	answer, err := aiCfg.QuickChat(ctx, ia.ModelElaborate, msgs, 0.2, 350)
 	if err != nil {
 		return whatsapp.Reply(ctx, client, evt, msgNoticiaFail)
 	}
@@ -47,7 +48,7 @@ func NoticiaCommand(
 	now := time.Now().In(loc).Format("02/01/2006 15:04")
 	reply := fmt.Sprintf("📰 Notícias de hoje\n\n%s\n\n🕐 %s", strings.TrimSpace(answer), now)
 
-	return whatsapp.Reply(ctx, client, evt, reply)
+	return whatsapp.Reply(ctx, client, evt, reply+results.Sources())
 }
 
 func NoticiaHandler(aiCfg *ia.Config, loc *time.Location) commands.HandlerFunc {

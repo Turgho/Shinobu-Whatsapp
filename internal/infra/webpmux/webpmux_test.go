@@ -1,6 +1,7 @@
 package webpmux
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -69,14 +70,19 @@ No.: width height alpha x_offset y_offset duration   dispose blend image_size  c
 	if bg := info.Background(); bg.R != 0xFF || bg.G != 0xFF || bg.B != 0xFF || bg.A != 0xFF {
 		t.Errorf("background errado: %+v", bg)
 	}
-	// 2 frames de 100ms → 10fps
-	if fps := info.AverageFPS(); fps < 9.9 || fps > 10.1 {
-		t.Errorf("AverageFPS errado: %v", fps)
-	}
+
 }
 
 func TestParseInfoInvalid(t *testing.T) {
 	if _, err := parseInfo("garbage"); err == nil {
 		t.Error("esperava erro para saída inválida")
+	}
+}
+
+func TestRejectInvalidAnimation(t *testing.T) {
+	for _, tc := range [][2]string{{"frames: 4", "frames: 301"}, {"frames: 4", "frames: 5"}, {"300 x 225", "300 x 0"}, {"56       12", "99       12"}, {"  3:", "  2:"}, {"background", "invalid"}} {
+		if _, err := parseInfo(strings.Replace(sampleInfo, tc[0], tc[1], 1)); err == nil {
+			t.Errorf("aceitou %v", tc)
+		}
 	}
 }

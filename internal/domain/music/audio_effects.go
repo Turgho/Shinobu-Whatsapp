@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
-
-	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/ffmpeg"
 )
 
 // Intensity representa a intensidade do efeito.
@@ -113,7 +113,8 @@ var Effects = map[string]Effect{
 func EffectList() string {
 	var b bytes.Buffer
 	b.WriteString("🎛️ *Efeitos disponíveis:*\n\n")
-	for key, e := range Effects {
+	for _, key := range slices.Sorted(maps.Keys(Effects)) {
+		e := Effects[key]
 		b.WriteString(fmt.Sprintf("▸ `%s` — %s\n", key, e.Description))
 	}
 	b.WriteString("\n*Intensidades:* `leve` · `medio` · `forte`")
@@ -121,7 +122,7 @@ func EffectList() string {
 	return b.String()
 }
 
-// Apply aplica o efeito nos bytes de áudio e retorna mp3 processado.
+// Apply aplica o efeito nos bytes de áudio e retorna OGG Opus.
 func Apply(ctx context.Context, data []byte, ext string, effectName string, intensity Intensity) ([]byte, error) {
 	effect, ok := Effects[effectName]
 	if !ok {
@@ -143,45 +144,5 @@ func Apply(ctx context.Context, data []byte, ext string, effectName string, inte
 	}
 	defer os.Remove(tmpInPath)
 
-	// Nome único por requisição: um nome derivado do PID colidia entre
-	// "!efeito" simultâneos (mesmo arquivo sobrescrito pelo ffmpeg -y).
-	tmpOutFile, err := os.CreateTemp(os.TempDir(), "audio-out-*.mp3")
-	if err != nil {
-		return nil, fmt.Errorf("audioeffects: erro ao criar arquivo de saída: %w", err)
-	}
-	tmpOut := tmpOutFile.Name()
-	tmpOutFile.Close()
-	defer os.Remove(tmpOut)
-
-	if err := runFFmpeg(ctx, tmpInPath, tmpOut, filter); err != nil {
-		return nil, err
-	}
-
-	out, err := os.ReadFile(tmpOut)
-	if err != nil {
-		return nil, fmt.Errorf("audioeffects: erro ao ler mp3 gerado: %w", err)
-	}
-	return out, nil
-}
-
-// runFFmpeg executa o ffmpeg com o filtro especificado.
-func runFFmpeg(ctx context.Context, input, output, filter string) error {
-	args := []string{
-		"-i", input,
-		"-af", filter,
-		"-c:a", "libmp3lame",
-		"-q:a", "2",
-		"-threads", "1",
-		"-y",
-		output,
-	}
-
-	var stderr bytes.Buffer
-	cmd := ffmpeg.FfmpegCmd(ctx, args...)
-	cmd.Stderr = &stderr
-
-	if err := ffmpeg.RunLowPriority(cmd); err != nil {
-		return fmt.Errorf("audioeffects: ffmpeg falhou: %w\n%s", err, stderr.String())
-	}
-	return nil
+	return encodeOpus(ctx, tmpInPath, "-af", filter)
 }

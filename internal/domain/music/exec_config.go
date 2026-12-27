@@ -20,7 +20,7 @@ type YtdlpExecConfig struct {
 	PluginDirs   string // plugins do yt-dlp (default: ./bin/yt-dlp-plugins; vazio = sem plugin)
 	CookiesPath  string // cookies.txt da conta YouTube anti bot-check (default: ./cookies.txt; vazio = sem cookies)
 	Proxy        string // proxy p/ yt-dlp (default: vazio = sem proxy; env YTDLP_PROXY)
-	MaxFileMB    int    // tamanho máximo do arquivo aceito (default: 24)
+	MaxFileMB    int    // tamanho máximo do arquivo aceito (default: 25)
 	MaxDownloads int    // downloads simultâneos (default: 1)
 	TimeoutSec   int    // timeout por tarefa (default: 240)
 }
@@ -34,7 +34,7 @@ func (c *YtdlpExecConfig) defaults() *YtdlpExecConfig {
 		c.FfmpegPath = "./bin/ffmpeg"
 	}
 	if c.MaxFileMB <= 0 {
-		c.MaxFileMB = 24
+		c.MaxFileMB = 25
 	}
 	if c.MaxDownloads <= 0 {
 		c.MaxDownloads = 1

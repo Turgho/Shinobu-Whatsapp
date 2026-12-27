@@ -1,24 +1,27 @@
 package ia
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // Palavras-chave para decidir busca web **sem** segunda chamada ao Groq (economia de tokens).
 // Mantidas em um único lugar: também orientam o tópico "news" no Tavily quando aplicável.
 var webSearchCueKeywords = []string{
 	// Tempo / atualidade
-	"hoje", "agora", "ontem", "amanhã", "amanha", "essa semana", "esse mês", "esse ano",
+	"essa semana", "esse mês", "esse ano",
 	"atual", "atualmente", "recente", "recentemente", "últimas horas", "ultimas horas",
 
 	// Notícias e eventos
-	"notícia", "noticia", "novidade", "aconteceu", "acontecendo",
+	"notícia", "noticia", "notícias", "noticias", "novidade", "aconteceu", "acontecendo",
 	"anunciou", "anunciaram", "confirmou", "cancelou", "adiou",
 
 	// Preços e mercado
-	"preço", "preco", "valor", "cotação", "cotacao", "dólar", "dolar", "euro", "bitcoin",
+	"preço", "preco", "preços", "precos", "quanto custa", "cotação", "cotacao", "dólar", "dolar", "euro", "bitcoin",
 	"criptomoeda", "bolsa", "inflação", "inflacao",
 
 	// Clima
-	"clima", "tempo", "chuva", "temperatura", "previsão", "previsao",
+	"clima", "previsão do tempo", "chuva", "chove", "temperatura", "previsão", "previsao",
 
 	// Esportes
 	"placar", "resultado", "ganhou", "perdeu", "classificação", "classificacao",
@@ -29,32 +32,33 @@ var webSearchCueKeywords = []string{
 	"temporada", "episódio", "episodio", "album", "álbum", "música nova", "musica nova",
 
 	// Busca explícita
-	"pesquisa", "pesquise", "busca", "busque", "procura", "procure",
-	"me fala sobre", "me conta sobre", "o que é", "o que foi", "quem é", "quem foi",
+	"pesquisa", "pesquisar", "pesquise", "busca", "buscar", "busque", "procura", "procure",
 }
 
 // newsTavilyKeywords é subconjunto orientado a fatos que envelhecem rápido (Tavily topic=news).
 var newsTavilyKeywords = []string{
-	"hoje", "agora", "notícia", "noticia", "news", "aconteceu",
-	"último", "ultimo", "recente", "atualidade", "breaking",
+	"notícia", "noticia", "notícias", "noticias", "news", "aconteceu",
+	"atualidade", "breaking",
 }
 
-// hasWebSearchCue retorna true se o texto sugere fortemente dados externos atuais.
+// Compara palavras e expressões inteiras para evitar, por exemplo, "copa" em "Copacabana".
+func containsCue(lower string, cues []string) bool {
+	words := strings.FieldsFunc(lower, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	})
+	text := " " + strings.Join(words, " ") + " "
+	for _, cue := range cues {
+		if strings.Contains(text, " "+cue+" ") {
+			return true
+		}
+	}
+	return false
+}
+
 func hasWebSearchCue(lower string) bool {
-	for _, kw := range webSearchCueKeywords {
-		if strings.Contains(lower, kw) {
-			return true
-		}
-	}
-	return false
+	return containsCue(lower, webSearchCueKeywords)
 }
 
-// prefersNewsTavilyTopic retorna true quando convém usar topic=news na API Tavily.
 func prefersNewsTavilyTopic(lower string) bool {
-	for _, kw := range newsTavilyKeywords {
-		if strings.Contains(lower, kw) {
-			return true
-		}
-	}
-	return false
+	return containsCue(lower, newsTavilyKeywords)
 }

@@ -27,50 +27,43 @@ const maxCanvasDim = 1024
 // dispose de cada frame, e o ffmpeg monta o vídeo a partir da sequência.
 // WhatsApp não aceita GIF bruto como vídeo — internamente todo "GIF" é um
 // MP4 com a flag gifPlayback.
-func ConvertAnimatedWebPToMP4(ctx context.Context, data []byte) ([]byte, error) {
+func ConvertAnimatedWebPToMP4(ctx context.Context, data []byte) ([]byte, uint32, error) {
 	tmpIn, err := os.CreateTemp("", "unsticker-in-*.webp")
 	if err != nil {
-		return nil, fmt.Errorf("sticker/animated: temporário de entrada: %w", err)
+		return nil, 0, fmt.Errorf("sticker/animated: temporário de entrada: %w", err)
 	}
 	defer os.Remove(tmpIn.Name())
 
 	if _, err := tmpIn.Write(data); err != nil {
 		tmpIn.Close()
-		return nil, fmt.Errorf("sticker/animated: gravar entrada: %w", err)
+		return nil, 0, fmt.Errorf("sticker/animated: gravar entrada: %w", err)
 	}
 	tmpIn.Close()
 
 	info, err := webpmux.ReadInfo(ctx, tmpIn.Name())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if info.CanvasWidth > maxCanvasDim || info.CanvasHeight > maxCanvasDim {
-		return nil, fmt.Errorf("sticker/animated: canvas grande demais (%dx%d)",
+		return nil, 0, fmt.Errorf("sticker/animated: canvas grande demais (%dx%d)",
 			info.CanvasWidth, info.CanvasHeight)
 	}
 
+	durations := make([]int, len(info.Frames))
+	for i, f := range info.Frames {
+		durations[i] = f.DurationMS
+	}
 	dir, err := os.MkdirTemp("", "unsticker-frames-*")
 	if err != nil {
-		return nil, fmt.Errorf("sticker/animated: diretório de frames: %w", err)
+		return nil, 0, fmt.Errorf("sticker/animated: diretório de frames: %w", err)
 	}
 	defer os.RemoveAll(dir)
 
 	if err := composeFrames(ctx, info, tmpIn.Name(), dir); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
-	mp4Path, err := ffmpeg.ConvertPNGSequenceToMP4(
-		ctx, filepath.Join(dir, "frame-%03d.png"), info.AverageFPS())
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(mp4Path)
-
-	out, err := os.ReadFile(mp4Path)
-	if err != nil {
-		return nil, fmt.Errorf("sticker/animated: ler mp4: %w", err)
-	}
-	return out, nil
+	return ffmpeg.ConvertPNGSequenceToMP4(ctx, dir, durations)
 }
 
 // composeFrames extrai frame a frame e pinta sobre um canvas comum, gravando
@@ -95,6 +88,10 @@ func composeFrames(ctx context.Context, info *webpmux.Info, inPath, dir string) 
 		img, err := decodeWebPFrame(srcPath)
 		if err != nil {
 			return fmt.Errorf("sticker/animated: decodificar frame %d: %w", i+1, err)
+		}
+
+		if img.Bounds().Dx() != f.Width || img.Bounds().Dy() != f.Height {
+			return fmt.Errorf("quadro %d diverge das dimensões declaradas", f.Index)
 		}
 
 		// dispose="background" no frame anterior limpa a área que ele

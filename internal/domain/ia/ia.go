@@ -2,8 +2,8 @@ package ia
 
 import (
 	"context"
-	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/domain/history"
 )
@@ -12,7 +12,7 @@ import (
 //  1. Limpa prompt (remove @lid) e detecta prompt injection
 //  2. Classifica modo: breve, normal ou web
 //  3. Decide se precisa de busca web: keywords (zero tokens) → trivial filter →
-//     cache (5 min) → Groq classifier (fallback, só para mensagens ambíguas)
+//     Groq classifier (fallback, só para mensagens ambíguas)
 //  4. Se precisar, busca contexto na Tavily e trunca para 1500 chars
 //  5. Monta mensagens do sistema (personalidade, dono, resumo, transcript)
 //  6. Monta user message com base no modo (contexto web + prompt)
@@ -29,13 +29,18 @@ func AskIA(ctx context.Context, cfg *Config, chat, prompt string, isOwner bool, 
 
 	styleMode := classifyPromptMode(prompt)
 
-	needSearch := shouldSearchWeb(ctx, cfg, chat, prompt)
+	key := searchKey{chat, sender}
+	query, followUp := cfg.searches.query(key, prompt, time.Now())
+	needSearch := followUp || shouldSearchWeb(ctx, cfg, query)
+	var results WebResults
 	var webContext string
 	var usedSearch bool
 	if needSearch {
-		if wc, err := searchWeb(ctx, cfg.HTTPClient, cfg.TavilyKey, prompt); err == nil && strings.TrimSpace(wc) != "" {
-			usedSearch = true
-			webContext = truncateText(strings.TrimSpace(wc), 1500)
+		var err error
+		results, err = cfg.Search(ctx, query)
+		if err == nil {
+			webContext = truncateText(strings.TrimSpace(results.Context), 1500)
+			usedSearch = webContext != ""
 		}
 	}
 
@@ -45,6 +50,9 @@ func AskIA(ctx context.Context, cfg *Config, chat, prompt string, isOwner bool, 
 	}
 
 	messages := baseSystemMessages(mode, isOwner)
+	if needSearch && !usedSearch {
+		messages = append(messages, history.IAMessage{Role: "system", Content: "A busca não retornou fontes úteis. Se a pergunta pede pesquisa ou dados atuais, avise que não conseguiu verificar e não estime a resposta."})
+	}
 	// Contexto histórico é SEMPRE incluído, independente de busca web.
 	// Quando há busca, reduz o transcript (menos mensagens antigas)
 	// porque o contexto web já ocupa espaço no limite de tokens.
@@ -55,10 +63,13 @@ func AskIA(ctx context.Context, cfg *Config, chat, prompt string, isOwner bool, 
 	messages = appendPersistentAndRecent(ctx, messages, chat, sender, store, transcriptLimit)
 
 	userContent := buildUserContent(prompt, mode, webContext)
+	if followUp && usedSearch {
+		userContent += "\nPesquisa contextualizada: " + query
+	}
 	messages = append(messages, history.IAMessage{Role: "user", Content: userContent})
 
 	params := mainAnswerParams(mode, usedSearch, cfg.ConversationModel())
-	answer, err := callGroq(ctx, cfg.HTTPClient, cfg.GroqURL, cfg.GroqKey, params.model, messages, params.temperature, params.maxTokens)
+	answer, err := cfg.QuickChat(ctx, params.model, messages, params.temperature, params.maxTokens)
 	if err != nil {
 		return "", usedSearch, err
 	}
@@ -68,15 +79,9 @@ func AskIA(ctx context.Context, cfg *Config, chat, prompt string, isOwner bool, 
 		extractAndStoreFacts(cfg, chat, sender, prompt, answer, store)
 	}
 
-	return answer, usedSearch, nil
-}
-
-// QuickChat é uma versão pública de callGroq para handlers avulsos.
-func QuickChat(ctx context.Context, httpClient *http.Client, groqURL, groqKey, model string, messages []history.IAMessage, temperature float64, maxTokens int) (string, error) {
-	return callGroq(ctx, httpClient, groqURL, groqKey, model, messages, temperature, maxTokens)
-}
-
-// SearchWeb é uma versão pública de searchWeb para handlers avulsos.
-func SearchWeb(ctx context.Context, httpClient *http.Client, apiKey, query string) (string, error) {
-	return searchWeb(ctx, httpClient, apiKey, query)
+	if !usedSearch {
+		query = ""
+	}
+	cfg.searches.remember(key, query, time.Now())
+	return answer + results.Sources(), usedSearch, nil
 }

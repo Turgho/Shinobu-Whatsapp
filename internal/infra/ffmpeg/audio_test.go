@@ -133,8 +133,8 @@ func TestExtractOpus(t *testing.T) {
 	}
 	defer os.Remove(out)
 
-	if seconds < 1 || seconds > 7 {
-		t.Errorf("seconds fora do intervalo [1,7]: %d", seconds)
+	if seconds < 1 || seconds > 10 {
+		t.Errorf("seconds fora do intervalo [1,10]: %d", seconds)
 	}
 
 	data, err := os.ReadFile(out)
@@ -161,5 +161,38 @@ func TestExtractOpusSemAudio(t *testing.T) {
 
 	if _, _, err := ExtractOpus(context.Background(), in); !errors.Is(err, ErrNoAudioTrack) {
 		t.Errorf("esperava ErrNoAudioTrack, veio: %v", err)
+	}
+}
+
+func TestExtractOpusLimits(t *testing.T) {
+	chdirRoot(t, binAvailable(t))
+	for _, tc := range []struct {
+		duration string
+		want     int
+	}{{"0.2", 1}, {"9", 9}, {"12", 10}} {
+		in := geraMidia(t, "-f", "lavfi", "-i", "sine=frequency=440:duration="+tc.duration, "-c:a", "alac")
+		path, seconds, err := ExtractOpus(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.Remove(path)
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > 256<<10 {
+			t.Errorf("áudio excede 256 KiB: %d", info.Size())
+		}
+		if seconds != tc.want {
+			t.Errorf("duração=%d, esperado=%d", seconds, tc.want)
+		}
+		// Decodifica PCM mono de 48 kHz e mede as amostras, sem depender do log.
+		pcm, err := FfmpegCmd(context.Background(), "-i", path, "-f", "s16le", "pipe:1").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pcm) != tc.want*48000*2 {
+			t.Errorf("tamanho PCM=%d, esperado=%d", len(pcm), tc.want*48000*2)
+		}
 	}
 }

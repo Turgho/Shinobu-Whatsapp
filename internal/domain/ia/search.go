@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -14,70 +13,16 @@ import (
 
 const maxRunesSearchClassifier = 400
 
-// searchCache evita re-classificar prompts que claramente continuam
-// o tópico de uma busca recém-feita no mesmo chat.
-// Ex: usuário pergunta "qual a cotação do dólar?" e 20s depois "e do euro?".
-// A segunda pergunta compartilha o contexto de "cotação" e não precisa
-// de uma nova chamada ao classificador Groq.
-var searchCache struct {
-	mu sync.Mutex
-	m  map[string]searchCacheEntry
-}
-
-type searchCacheEntry struct {
-	lastResult bool
-	updatedAt  time.Time
-}
-
-const searchCacheTTL = 5 * time.Minute
-
-// shouldSearchWeb decide em 3 estágios se o prompt precisa de busca web:
-// 1. Palavras-chave explícitas (preço, notícia, clima, etc.) → sim.
-// 2. Frases triviais curtas sem '?' → não precisa.
-// 3. Cache por chat: se já classificamos este chat nos últimos N min, reusa.
-// 4. Classificador Groq (modelo rápido, temperature 0) → sim/nao.
-func shouldSearchWeb(ctx context.Context, cfg *Config, chat, prompt string) bool {
+// Cada pergunta é avaliada separadamente, inclusive em grupos.
+func shouldSearchWeb(ctx context.Context, cfg *Config, prompt string) bool {
 	lower := strings.ToLower(prompt)
 	if hasWebSearchCue(lower) {
 		return true
 	}
-	if trivialWithoutSearch(lower) {
+	if cfg.TavilyKey == "" || trivialWithoutSearch(lower) {
 		return false
 	}
-
-	// Cache: se já classificamos este chat recentemente, reusa.
-	if result, ok := getCachedSearch(chat); ok {
-		return result
-	}
-
-	result := classifyNeedsWebSearch(ctx, cfg, prompt)
-	setCachedSearch(chat, result)
-	return result
-}
-
-// getCachedSearch retorna o resultado em cache se ainda for válido.
-func getCachedSearch(chat string) (bool, bool) {
-	searchCache.mu.Lock()
-	defer searchCache.mu.Unlock()
-
-	e, ok := searchCache.m[chat]
-	if !ok || time.Since(e.updatedAt) > searchCacheTTL {
-		return false, false
-	}
-	return e.lastResult, true
-}
-
-func setCachedSearch(chat string, result bool) {
-	searchCache.mu.Lock()
-	defer searchCache.mu.Unlock()
-
-	if searchCache.m == nil {
-		searchCache.m = make(map[string]searchCacheEntry)
-	}
-	searchCache.m[chat] = searchCacheEntry{
-		lastResult: result,
-		updatedAt:  time.Now(),
-	}
+	return classifyNeedsWebSearch(ctx, cfg, prompt)
 }
 
 // trivialWithoutSearch retorna true para saudações, acenos, confirmações curtas
@@ -98,7 +43,7 @@ func trivialWithoutSearch(lower string) bool {
 		return true
 	}
 	if !strings.Contains(s, "?") && utf8.RuneCountInString(s) <= 20 && len(strings.Fields(s)) <= 2 {
-		return !hasWebSearchCue(s)
+		return true
 	}
 	return false
 }
@@ -119,23 +64,26 @@ func classifyNeedsWebSearch(ctx context.Context, cfg *Config, prompt string) boo
 		Messages: []history.IAMessage{
 			{
 				Role: "system",
-				Content: "Responda só sim ou nao. sim = precisa de dados atuais da internet (preço, notícia, clima, esporte, lançamento, fatos que mudam). " +
-					"nao = conversa geral, opinião, conhecimento estável.",
+				Content: "Responda só yes ou no. yes = precisa de dados atuais da internet (preço, notícia, clima, esporte, lançamento, fatos que mudam). " +
+					"no = conversa geral, opinião, conhecimento estável.",
 			},
 			{Role: "user", Content: promptCut},
 		},
-		Stream:      false,
-		Temperature: 0,
-		MaxTokens:   10,
+		Stream:          false,
+		Temperature:     0,
+		MaxTokens:       10,
+		ReasoningEffort: "low",
 	}
 
-	resp, err := groqChat(ctx, cfg.HTTPClient, cfg.GroqURL, cfg.GroqKey, req)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	resp, err := groqChatOnce(ctx, cfg.HTTPClient, cfg.GroqURL, cfg.GroqKey, req)
 	if err != nil {
 		if cfg.Log != nil {
 			cfg.Log.Warn("Classificador de busca web falhou, assumindo false", zap.Error(err))
 		}
 		return false
 	}
-	answer := strings.ToLower(strings.TrimSpace(resp.Choices[0].Message.Content))
-	return strings.HasPrefix(answer, "sim")
+	answer := strings.ToLower(stripThinkTags(resp.Choices[0].Message.Content))
+	return strings.HasPrefix(answer, "yes") || strings.HasPrefix(answer, "sim")
 }

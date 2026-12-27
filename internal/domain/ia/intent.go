@@ -41,7 +41,7 @@ fato: "conta um fato"→[]
 contagem: "quantos dias pro natal?"→["natal","25/12"]
 traduz: "traduz para inglês"→["para inglês"]
 filme: "recomenda comédia"→["comédia"]
-noticia: "notícias de hoje"→[]
+noticia: "notícias de hoje"→[] / "notícias sobre IA"→["IA"]
 receita: "receita de bolo"→["bolo"]
 aniversário: "aniversário da vovó?"→["lista"]
 feriado: "próximo feriado?"→[] / "feriados de SP"→["SP"]
@@ -102,11 +102,12 @@ func DetectIntent(ctx context.Context, cfg *Config, message, quotedContext strin
 		},
 		Temperature: 0,
 		// Resposta é sempre um JSON minúsculo — 50 tokens é mais que suficiente
-		MaxTokens: 50,
-		Stream:    false,
+		MaxTokens:       50,
+		ReasoningEffort: "low",
+		Stream:          false,
 	}
 
-	resp, err := groqChat(ctx, cfg.HTTPClient, cfg.GroqURL, cfg.GroqKey, req)
+	resp, err := groqChatOnce(ctx, cfg.HTTPClient, cfg.GroqURL, cfg.GroqKey, req)
 	if err != nil {
 		return nil, fmt.Errorf("detect intent: groq: %w", err)
 	}

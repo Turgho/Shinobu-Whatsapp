@@ -25,10 +25,11 @@ func (r *Router) handleNaturalLanguage(evt *events.Message, msg string) {
 		return
 	}
 
+	quotedText := whatsapp.ExtractQuotedText(evt)
 	// Intent desativado via config — pula direto para conversa geral,
 	// sem chamar DetectIntent. Comportamento idêntico ao pré-Intent.
 	if !r.intentEnabled {
-		r.handleShinobuMention(evt, msg, "")
+		r.handleShinobuMention(evt, msg, quotedText)
 		return
 	}
 
@@ -37,26 +38,26 @@ func (r *Router) handleNaturalLanguage(evt *events.Message, msg string) {
 	// conversa, evitando que o modelo invente comandos por falta de sinal.
 	if isBareMention(msg, r.botJID) {
 		r.log.Debug("NLU: bare mention, skip DetectIntent",
-			append(eventFields(evt), zap.String("msg", truncateRunes(msg, 40)))...,
+			append(eventFields(evt), zap.Int("message_bytes", len(msg)))...,
 		)
-		r.handleShinobuMention(evt, msg, "")
+		r.handleShinobuMention(evt, msg, quotedText)
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx(), 8*time.Second)
 	defer cancel()
 
-	quotedText := whatsapp.ExtractQuotedText(evt)
+	intentContext := quotedText
 
 	// hasActionableContent guard: só injeta contexto de reply no DetectIntent
 	// se a mensagem atual tiver conteúdo suficiente (≥2 palavras). Impede que
 	// o contexto de uma mensagem anterior do bot (ex: piada, card de clima)
 	// contamine a classificação de saudações ou respostas vagas.
 	if quotedText != "" && !hasActionableContent(msg) {
-		quotedText = ""
+		intentContext = ""
 	}
 
-	intent, err := ia.DetectIntent(ctx, r.aiConfig, msg, quotedText)
+	intent, err := ia.DetectIntent(ctx, r.aiConfig, msg, intentContext)
 	if err != nil {
 		r.log.Debug("NLU: falha na detecção de intento", zap.Error(err))
 		r.handleShinobuMention(evt, msg, quotedText)
@@ -99,7 +100,7 @@ func (r *Router) handleNaturalLanguage(evt *events.Message, msg string) {
 			)...,
 		)
 
-		dispatchCtx, cancelDispatch := context.WithTimeout(context.Background(), handlerTimeoutCommand)
+		dispatchCtx, cancelDispatch := context.WithTimeout(r.ctx(), r.commandTimeout(intent.Command))
 		defer cancelDispatch()
 		if err := handler(dispatchCtx, r.client, evt, intent.Args); err != nil {
 			if errors.Is(err, ErrNotACommand) {
@@ -121,7 +122,7 @@ func (r *Router) handleNaturalLanguage(evt *events.Message, msg string) {
 	}
 
 	r.log.Info("NLU: sem comando, fallback IA",
-		append(eventFields(evt), zap.String("msg", truncateRunes(msg, 40)))...,
+		append(eventFields(evt), zap.Int("message_bytes", len(msg)))...,
 	)
 	r.handleShinobuMention(evt, msg, quotedText)
 }
@@ -131,7 +132,7 @@ func (r *Router) handleNaturalLanguage(evt *events.Message, msg string) {
 // da mensagem anterior do bot para a IA continuar a conversa naturalmente.
 // Tem timeout menor (30s) porque menções em grupo precisam de resposta rápida.
 func (r *Router) handleShinobuMention(evt *events.Message, msg string, quotedContext string) {
-	if !r.runMiddlewares("shinobu", evt) {
+	if r.IsCommandDisabled("shinobu") || !r.runMiddlewares("shinobu", evt) {
 		return
 	}
 
@@ -146,12 +147,12 @@ func (r *Router) handleShinobuMention(evt *events.Message, msg string, quotedCon
 
 	r.log.Info("Shinobu mencionada",
 		append(eventFields(evt),
-			zap.String("msg", truncateRunes(msg, 40)),
+			zap.Int("message_bytes", len(msg)),
 			zap.Bool("has_context", quotedContext != ""),
 		)...,
 	)
 
-	ctx, cancel := context.WithTimeout(context.Background(), handlerTimeoutMention)
+	ctx, cancel := context.WithTimeout(r.ctx(), handlerTimeoutMention)
 	defer cancel()
 
 	args := []string{msg}

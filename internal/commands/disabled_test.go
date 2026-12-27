@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,37 @@ func TestComandoDesabilitadoNaoExecuta(t *testing.T) {
 
 	if *chamou {
 		t.Fatal("comando desabilitado não deveria executar")
+	}
+}
+
+func TestReplyWithoutIntentRespectsDisabled(t *testing.T) {
+	r := newTestRouter(t)
+	r.SetCommandState(NewCommandStateAt(filepath.Join(t.TempDir(), "state.json")))
+	r.SetBotJID("123@s.whatsapp.net")
+	evt := testMessage()
+	info := &waE2E.ContextInfo{Participant: proto.String("9123@s.whatsapp.net"), QuotedMessage: &waE2E.Message{Conversation: proto.String("anterior")}}
+	evt.Message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{ContextInfo: info}}
+	if r.isReplyToBot(evt) {
+		t.Fatal("aceitou parte do número")
+	}
+	info.Participant = proto.String("123:2@s.whatsapp.net")
+	if !r.isReplyToBot(evt) {
+		t.Fatal("ignorou dispositivo do bot")
+	}
+	calls := 0
+	r.RegisterCommand(CommandMeta{Name: "shinobu"}, func(_ context.Context, _ *whatsmeow.Client, _ *events.Message, args []string) error {
+		calls++
+		if !strings.Contains(args[0], "anterior") {
+			t.Fatal("faltou o contexto")
+		}
+		return nil
+	})
+	r.handleNaturalLanguage(evt, "e o outro?")
+	if err := r.SetCommandDisabled("shinobu", true); err != nil {
+		t.Fatal(err)
+	}
+	r.handleNaturalLanguage(evt, "e o outro?")
+	if calls != 1 {
+		t.Fatalf("chamadas: %d", calls)
 	}
 }

@@ -88,11 +88,14 @@ func TestConvertAnimatedWebPToMP4(t *testing.T) {
 		t.Fatalf("amostra não é webp: %q", data[:12])
 	}
 
-	out, err := ConvertAnimatedWebPToMP4(context.Background(), data)
+	out, seconds, err := ConvertAnimatedWebPToMP4(context.Background(), data)
 	if err != nil {
 		t.Fatalf("ConvertAnimatedWebPToMP4 falhou: %v", err)
 	}
 
+	if seconds != 2 {
+		t.Errorf("duração: %d", seconds)
+	}
 	// MP4 começa com a box "ftyp" na posição 4.
 	if len(out) < 12 || string(out[4:8]) != "ftyp" {
 		t.Fatalf("saída não é mp4 (primeiros bytes: %q)", out[:min(len(out), 16)])
@@ -108,7 +111,7 @@ func TestConvertAnimatedWebPRejectsGarbage(t *testing.T) {
 	root := binAvailable(t)
 	chdirRoot(t, root)
 
-	if _, err := ConvertAnimatedWebPToMP4(context.Background(), []byte("não é webp")); err == nil {
+	if _, _, err := ConvertAnimatedWebPToMP4(context.Background(), []byte("não é webp")); err == nil {
 		t.Error("esperava erro para conteúdo inválido")
 	}
 }
@@ -130,7 +133,7 @@ func TestConvertAnimatedWebPComposicao(t *testing.T) {
 	sample := filepath.Join(dir, "offset.webp")
 	cmd := webpmuxCmd(t,
 		"-frame", f1, "+100+50+60+0+b",
-		"-frame", f2, "+100+0+0+0-b",
+		"-frame", f2, "+900+0+0+0-b",
 		"-loop", "0", "-bgcolor", "255,0,0,255",
 		"-o", sample, base,
 	)
@@ -143,9 +146,12 @@ func TestConvertAnimatedWebPComposicao(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mp4, err := ConvertAnimatedWebPToMP4(context.Background(), data)
+	mp4, seconds, err := ConvertAnimatedWebPToMP4(context.Background(), data)
 	if err != nil {
 		t.Fatalf("conversão falhou: %v", err)
+	}
+	if seconds != 1 {
+		t.Errorf("duração: %d", seconds)
 	}
 	mp4Path := filepath.Join(dir, "out.mp4")
 	if err := os.WriteFile(mp4Path, mp4, 0644); err != nil {
@@ -159,6 +165,14 @@ func TestConvertAnimatedWebPComposicao(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("extrair frame: %v\n%s", err, out)
 	}
+
+	// Aos 250 ms o quadro de 100 ms já terminou. Com FPS médio ele durava 500 ms.
+	frame1 := filepath.Join(dir, "frame1.png")
+	cmd = ffmpeg.FfmpegCmd(context.Background(), "-ss", "0.25", "-i", mp4Path, "-frames:v", "1", "-update", "1", frame1)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("extrair segundo quadro: %v %s", err, out)
+	}
+	verificaCor(t, lePNG(t, frame1), 150, 160, "segundo quadro", 255, 255, 0)
 
 	img := lePNG(t, frame0)
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()

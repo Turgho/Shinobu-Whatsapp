@@ -6,29 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"math"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/domain/history"
-)
-
-const (
-	maxRetries  = 2
-	baseBackoff = 2 * time.Second
-	maxBackoff  = 10 * time.Second
+	"go.uber.org/zap"
 )
 
 // RateLimitError indica que a API Groq retornou HTTP 429 (rate limited).
 type RateLimitError struct {
-	Model  string
-	Reason string
+	Model string
 }
 
 func (e *RateLimitError) Error() string {
-	return fmt.Sprintf("Groq ainda tá de castigo (rate limit) — modelo %s: %s", e.Model, e.Reason)
+	return fmt.Sprintf("Groq: cota excedida para %s", e.Model)
 }
 
 // isReasoningModel retorna true para modelos que geram bloco <think>
@@ -37,7 +29,7 @@ func isReasoningModel(model string) bool {
 	return strings.Contains(model, "qwen") || strings.Contains(model, "gpt-oss")
 }
 
-// callGroq prepara o request IARequest e chama groqChat, retornando só o texto.
+// callGroq prepara o request IARequest e chama groqChatOnce, retornando só o texto.
 func callGroq(ctx context.Context, httpClient *http.Client, groqURL, groqKey, model string, messages []history.IAMessage, temperature float64, maxTokens int) (string, error) {
 	req := IARequest{
 		Model:       model,
@@ -58,62 +50,48 @@ func callGroq(ctx context.Context, httpClient *http.Client, groqURL, groqKey, mo
 		}
 	}
 
-	resp, err := groqChat(ctx, httpClient, groqURL, groqKey, req)
+	resp, err := groqChatOnce(ctx, httpClient, groqURL, groqKey, req)
 	if err != nil {
 		return "", err
 	}
 	return stripThinkTags(resp.Choices[0].Message.Content), nil
 }
 
-// groqChat é a camada pública que envolve groqChatRaw com retry em caso de 429.
-// groqChat faz a chamada com retry em 429 (usado na resposta principal).
-func groqChat(ctx context.Context, httpClient *http.Client, groqURL, groqKey string, req IARequest) (IAResponse, error) {
-	return groqChatWithRetry(ctx, httpClient, groqURL, groqKey, req, maxRetries)
-}
-
-// groqChatOnce faz UMA tentativa, sem retry.
-//
-// Usado pelo classificador de busca web, NLU, resumo e fatos: o retry
-// multiplicava o consumo de cota (até 12 requisições por mensagem numa
-// rajada de 429) sem garantir resposta — e esses caminhos são
-// opcionalmente degradáveis (a conversa continua sem eles).
-func groqChatOnce(ctx context.Context, httpClient *http.Client, groqURL, groqKey string, req IARequest) (IAResponse, error) {
-	return groqChatWithRetry(ctx, httpClient, groqURL, groqKey, req, 0)
-}
-
-// groqChatWithRetry executa a chamada com até "retries" retentativas em 429.
-func groqChatWithRetry(ctx context.Context, httpClient *http.Client, groqURL, groqKey string, req IARequest, retries int) (IAResponse, error) {
-	var lastErr error
-	for attempt := range retries + 1 {
-		resp, err := groqChatRaw(ctx, httpClient, groqURL, groqKey, req)
-		if err == nil {
-			return resp, nil
+// QuickChat tenta um único modelo alternativo em caso de cota esgotada.
+// Classificação, fatos e resumos não consomem a cota de reserva.
+func (cfg *Config) QuickChat(ctx context.Context, model string, messages []history.IAMessage, temperature float64, maxTokens int) (string, error) {
+	start := time.Now()
+	ask := func() (string, error) {
+		return callGroq(ctx, cfg.HTTPClient, cfg.GroqURL, cfg.GroqKey, model, messages, temperature, maxTokens)
+	}
+	answer, err := ask()
+	var limited *RateLimitError
+	if errors.As(err, &limited) && ctx.Err() == nil {
+		model = ModelContinuous
+		if limited.Model == model {
+			model = ModelElaborate
 		}
-
-		var rateErr *RateLimitError
-		if !errors.As(err, &rateErr) {
-			return resp, err
+		if cfg.Log != nil {
+			cfg.Log.Warn("Cota da Groq esgotada", zap.String("modelo", limited.Model), zap.String("alternativo", model))
 		}
-
-		lastErr = err
-
-		if attempt < retries {
-			backoff := time.Duration(math.Min(
-				float64(baseBackoff)*math.Pow(2, float64(attempt)),
-				float64(maxBackoff),
-			))
-			select {
-			case <-ctx.Done():
-				return resp, ctx.Err()
-			case <-time.After(backoff):
-			}
+		answer, err = ask()
+	}
+	if err == nil && answer == "" {
+		err = fmt.Errorf("groq: resposta vazia")
+	}
+	if cfg.Log != nil {
+		fields := []zap.Field{zap.String("modelo", model), zap.Duration("duracao", time.Since(start))}
+		if err != nil {
+			cfg.Log.Warn("Falha na resposta da IA", append(fields, zap.Error(err))...)
+		} else {
+			cfg.Log.Debug("Resposta da IA concluída", fields...)
 		}
 	}
-	return IAResponse{}, fmt.Errorf("groq: rate limit excedido após %d tentativas: %w", retries+1, lastErr)
+	return answer, err
 }
 
-// groqChatRaw faz a chamada HTTP real à API Groq, sem retry.
-func groqChatRaw(ctx context.Context, httpClient *http.Client, groqURL, groqKey string, req IARequest) (IAResponse, error) {
+// groqChatOnce executa uma chamada sem expor o corpo de erro da API nos logs.
+func groqChatOnce(ctx context.Context, httpClient *http.Client, groqURL, groqKey string, req IARequest) (IAResponse, error) {
 	var zero IAResponse
 	if groqURL == "" {
 		return zero, fmt.Errorf("GROQ_URL não definido")
@@ -145,11 +123,10 @@ func groqChatRaw(ctx context.Context, httpClient *http.Client, groqURL, groqKey 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode == http.StatusTooManyRequests {
-			return zero, &RateLimitError{Model: req.Model, Reason: string(b)}
+			return zero, &RateLimitError{Model: req.Model}
 		}
-		return zero, fmt.Errorf("groq: status %d: %s", resp.StatusCode, string(b))
+		return zero, fmt.Errorf("groq: status %d", resp.StatusCode)
 	}
 
 	var iaResp IAResponse
