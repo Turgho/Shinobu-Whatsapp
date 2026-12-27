@@ -65,6 +65,10 @@ endef
 release:
 	@test -n "$(TAG)" && echo "$(TAG)" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$$' \
 		|| (echo "make: BUMP/VER invalido — use BUMP=patch|minor|major ou VER=vX.Y.Z"; exit 1)
+	@if git rev-parse --verify --quiet "refs/tags/$(TAG)" >/dev/null; then \
+		echo "Tag $(TAG) já existe. Escolha outra versão."; exit 1; fi
+	@bash -n scripts/start.sh
+	@test -x scripts/start.sh || (echo "scripts/start.sh precisa de permissão de execução"; exit 1)
 	@echo "→ branch: $(BRANCH) | tag: $(TAG) | msg: \"$(MSG)\""
 	@echo "→ testes primeiro..."
 	@go test -race ./... -count=1
@@ -85,3 +89,17 @@ cli:
 
 show-version:
 	@echo "tag=$(TAG) commit=$(COMMIT)"
+
+# Atualiza só o executável. O binário versionado do checkout fica intacto.
+.PHONY: deploy-bot
+deploy-bot: TAG := $(shell git describe --tags --always --dirty)
+deploy-bot: LDFLAGS = -ldflags "-s -w -X '$(MODULE)/internal/infra/version.Version=$(TAG)'"
+deploy-bot:
+	@set -eu; \
+	dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	$(GOFLAGS) go build -trimpath $(LDFLAGS) -o "$$dir/Shinobu" ./cmd/bot; \
+	zip -qj "$$dir/bot.zip" "$$dir/Shinobu"; \
+	unzip -l "$$dir/bot.zip"; \
+	if [ "$(DRY)" = 1 ]; then echo "Simulação concluída, sem envio."; exit 0; fi; \
+	test -s squarecloud.app && grep -q '^ID=.' squarecloud.app || { echo "Falta ID em squarecloud.app"; exit 1; }; \
+	npx --yes @squarecloud/cli@3.2.0 commit --file "$$dir/bot.zip" --restart

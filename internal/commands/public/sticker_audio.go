@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/Turgho/Shinobu-Whatsapp/internal/commands"
-	"github.com/Turgho/Shinobu-Whatsapp/internal/domain/sticker"
 	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/ffmpeg"
 	"github.com/Turgho/Shinobu-Whatsapp/internal/integration/media"
 	"github.com/Turgho/Shinobu-Whatsapp/internal/integration/whatsapp"
@@ -19,25 +17,28 @@ import (
 //   - Envie um vídeo (ou GIF) com a legenda "!ss"
 //   - Ou responda a um vídeo com "!ss"
 //
-// O ffmpeg separa a trilha de áudio (OGG Opus, cortada em 7s — limite do
+// O ffmpeg separa a trilha de áudio (OGG Opus, cortada em 10s — limite do
 // WhatsApp), a figurinha é gerada normalmente e as duas mídias vão juntas
 // como audio sticker. Arquivo sem som cai para figurinha comum, avisando.
-func AudioStickerCommand(
+func (h *StickerHandlers) AudioStickerCommand(
 	ctx context.Context,
 	client *whatsmeow.Client,
 	evt *events.Message,
 	_ []string,
 ) error {
-	_ = whatsapp.Reply(ctx, client, evt, msgAudioStickerWorking)
+	if err := whatsapp.Reply(ctx, client, evt, msgAudioStickerWorking); err != nil {
+		h.failure("aviso", err)
+	}
 
 	dl, err := media.DownloadFromEvent(ctx, client, evt, media.Filter{Image: true, Video: true})
 	if err != nil {
+		h.failure("download", err)
 		return whatsapp.Reply(ctx, client, evt, msgAudioStickerNoMedia)
 	}
 
 	audioPath, seconds, audioErr := extractStickerAudio(ctx, dl)
 
-	webp, err := sticker.ConvertToWebP(ctx, dl.Data, dl.Ext, dl.Animated)
+	webp, err := h.convert(ctx, dl)
 	if err != nil {
 		if audioErr == nil {
 			os.Remove(audioPath)
@@ -46,26 +47,33 @@ func AudioStickerCommand(
 	}
 
 	if audioErr != nil {
-		return fallbackToPlainSticker(ctx, client, evt, webp, dl.Animated, audioErr)
+		if !errors.Is(audioErr, ffmpeg.ErrNoAudioTrack) {
+			h.failure("opus", audioErr)
+		}
+		return h.fallbackToPlainSticker(ctx, client, evt, webp, dl.Animated, audioErr)
 	}
 	defer os.Remove(audioPath)
 
 	imageUp, err := client.Upload(ctx, webp, whatsmeow.MediaImage)
 	if err != nil {
+		h.failure("upload", err)
 		return whatsapp.Reply(ctx, client, evt, msgSendStickerFail)
 	}
 
 	soundData, err := os.ReadFile(audioPath)
 	if err != nil {
+		h.failure("leitura", err)
 		return whatsapp.Reply(ctx, client, evt, msgAudioStickerAudioFail)
 	}
 
 	soundUp, err := client.Upload(ctx, soundData, whatsmeow.MediaAudio)
 	if err != nil {
+		h.failure("upload", err)
 		return whatsapp.Reply(ctx, client, evt, msgSendStickerFail)
 	}
 
 	if err := whatsapp.SendAudioSticker(ctx, client, evt, &imageUp, &soundUp, dl.Animated, uint32(seconds)); err != nil {
+		h.failure("envio_com_som", err)
 		return whatsapp.Reply(ctx, client, evt, msgSendStickerFail)
 	}
 	return nil
@@ -97,7 +105,7 @@ func extractStickerAudio(ctx context.Context, dl *media.Media) (string, int, err
 
 // fallbackToPlainSticker envia a figurinha sem som quando o arquivo não tem
 // trilha de áudio (ou a extração falhou) — não é erro, só um aviso.
-func fallbackToPlainSticker(
+func (h *StickerHandlers) fallbackToPlainSticker(
 	ctx context.Context,
 	client *whatsmeow.Client,
 	evt *events.Message,
@@ -107,9 +115,11 @@ func fallbackToPlainSticker(
 ) error {
 	uploaded, err := client.Upload(ctx, webp, whatsmeow.MediaImage)
 	if err != nil {
+		h.failure("upload", err)
 		return whatsapp.Reply(ctx, client, evt, msgSendStickerFail)
 	}
 	if err := whatsapp.SendSticker(ctx, client, evt, &uploaded, animated, true); err != nil {
+		h.failure("envio", err)
 		return whatsapp.Reply(ctx, client, evt, msgSendStickerFail)
 	}
 
@@ -117,10 +127,4 @@ func fallbackToPlainSticker(
 		return whatsapp.Reply(ctx, client, evt, msgAudioStickerNoAudio)
 	}
 	return whatsapp.Reply(ctx, client, evt, msgAudioStickerAudioFail)
-}
-
-func AudioStickerHandler() commands.HandlerFunc {
-	return func(ctx context.Context, client *whatsmeow.Client, evt *events.Message, args []string) error {
-		return AudioStickerCommand(ctx, client, evt, args)
-	}
 }

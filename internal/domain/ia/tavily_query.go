@@ -31,11 +31,14 @@ func enrichQueryBR(query, lowerQuery string) string {
 }
 
 func isPriceQuery(lowerQuery string) bool {
-	keywords := []string{"quanto custa", "preço", "preco", "valor", "comprar", "mais barato", "promoção", "promocao"}
-	for _, k := range keywords {
-		if strings.Contains(lowerQuery, k) {
-			return true
-		}
+	keywords := []string{"quanto custa", "preço", "preco", "preços", "precos", "comprar", "mais barato", "promoção", "promocao"}
+	return !prefersNewsTavilyTopic(lowerQuery) && containsCue(lowerQuery, keywords)
+}
+
+// NewsQuery mantém o boletim nacional quando não há tema.
+func NewsQuery(topic string) string {
+	if topic = strings.TrimSpace(topic); topic != "" {
+		return "notícias de hoje sobre " + topic
 	}
-	return false
+	return "principais notícias do Brasil hoje"
 }

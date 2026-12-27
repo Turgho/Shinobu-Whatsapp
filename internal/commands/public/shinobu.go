@@ -2,12 +2,8 @@ package public
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"math/rand/v2"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/commands"
 	"github.com/Turgho/Shinobu-Whatsapp/internal/domain/history"
@@ -17,31 +13,14 @@ import (
 	"github.com/Turgho/Shinobu-Whatsapp/internal/integration/whatsapp"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types/events"
+	"go.uber.org/zap"
 )
 
-// Duplicate cache: se o mesmo prompt chegar no mesmo chat em menos de 30s,
-// reusa a resposta anterior. Comum no WhatsApp por dupla notificação.
-var dupCache struct {
-	mu sync.Mutex
-	m  map[string]dupEntry
-}
-
-type dupEntry struct {
-	answer string
-	at     time.Time
-}
-
-const dupCacheTTL = 30 * time.Second
-
-func dupKey(chat, prompt string) string {
-	h := sha256.Sum256([]byte(chat + "\x00" + prompt))
-	return fmt.Sprintf("%x", h[:8])
-}
-
 func ShinobuCommand(store *history.Store, cfg *configs.Config, iaCfg *ia.Config, stickerStore *sticker.Store) commands.HandlerFunc {
+	cache := &replyCache{entries: make(map[replyKey]dupEntry)}
 	return func(ctx context.Context, client *whatsmeow.Client, evt *events.Message, args []string) error {
-		chat := evt.Info.Chat.String()
-		sender := evt.Info.Sender.User
+		chat := evt.Info.Chat.ToNonAD().String()
+		sender := evt.Info.Sender.ToNonAD().User
 		// Regra única de identidade (internal/identity): número ou JID.
 		isOwner := cfg.Owner.Matches(evt.Info.Sender.ToNonAD().User, evt.Info.Sender.ToNonAD().String())
 		prompt := strings.Join(args, " ")
@@ -59,23 +38,26 @@ func ShinobuCommand(store *history.Store, cfg *configs.Config, iaCfg *ia.Config,
 			mentions = ext.GetContextInfo().GetMentionedJID()
 		}
 
-		_ = store.Save(ctx, chat, sender, prompt)
-
-		// Extrai fatos sobre o usuário e salva na memória persistente.
-		if store.UserMemory != nil {
-			for key, value := range history.ExtractFactsFromPrompt(prompt) {
-				_ = store.UserMemory.SaveFact(ctx, chat, sender, key, value)
-			}
-		}
-
-		// Cache de duplicatas: mesmo prompt no mesmo chat em <30s.
-		if cached := getCachedAnswer(chat, prompt); cached != "" {
-			return sendShinobuReply(ctx, client, evt, cached, false, mentions,
+		key := replyKey{chat, evt.Info.Sender.ToNonAD().String(), evt.Info.ID}
+		if cached, ok := cache.get(key); ok {
+			return sendShinobuReply(ctx, client, evt, cached.answer, cached.usedSearch, mentions,
 				stickerStore, cfg.Bot.NormalStickerChance, cfg.Bot.NormalStickerBlacklist)
 		}
 
 		if iaCfg == nil {
 			return whatsapp.Reply(ctx, client, evt, msgShinobuFail)
+		}
+		if err := store.Save(ctx, chat, sender, prompt); err != nil && iaCfg.Log != nil {
+			iaCfg.Log.Warn("Falha ao guardar pergunta", zap.Error(err))
+		}
+
+		// Extrai fatos sobre o usuário e salva na memória persistente.
+		if store.UserMemory != nil {
+			for key, value := range history.ExtractFactsFromPrompt(prompt) {
+				if err := store.UserMemory.SaveFact(ctx, chat, sender, key, value); err != nil && iaCfg.Log != nil {
+					iaCfg.Log.Warn("Falha ao guardar fato", zap.Error(err))
+				}
+			}
 		}
 
 		answer, usedSearch, err := ia.AskIA(ctx, iaCfg, chat, prompt, isOwner, sender, store)
@@ -83,44 +65,13 @@ func ShinobuCommand(store *history.Store, cfg *configs.Config, iaCfg *ia.Config,
 			return whatsapp.Reply(ctx, client, evt, msgShinobuFail)
 		}
 
-		_ = store.Save(ctx, chat, history.AssistantSenderName, answer)
-		setCachedAnswer(chat, prompt, answer)
+		if err := store.Save(ctx, chat, history.AssistantSenderName, answer); err != nil && iaCfg.Log != nil {
+			iaCfg.Log.Warn("Falha ao guardar resposta", zap.Error(err))
+		}
+		cache.set(key, answer, usedSearch)
 
 		return sendShinobuReply(ctx, client, evt, answer, usedSearch, mentions,
 			stickerStore, cfg.Bot.NormalStickerChance, cfg.Bot.NormalStickerBlacklist)
-	}
-}
-
-func getCachedAnswer(chat, prompt string) string {
-	dupCache.mu.Lock()
-	defer dupCache.mu.Unlock()
-
-	e, ok := dupCache.m[dupKey(chat, prompt)]
-	if !ok || time.Since(e.at) > dupCacheTTL {
-		return ""
-	}
-	return e.answer
-}
-
-func setCachedAnswer(chat, prompt, answer string) {
-	dupCache.mu.Lock()
-	defer dupCache.mu.Unlock()
-
-	if dupCache.m == nil {
-		dupCache.m = make(map[string]dupEntry)
-	}
-
-	// Poda as entradas vencidas: sem isso o mapa crescia sem limite
-	// (o TTL só impedia o reuso, não a remoção).
-	now := time.Now()
-	for k, e := range dupCache.m {
-		if now.Sub(e.at) > dupCacheTTL {
-			delete(dupCache.m, k)
-		}
-	}
-	dupCache.m[dupKey(chat, prompt)] = dupEntry{
-		answer: answer,
-		at:     time.Now(),
 	}
 }
 

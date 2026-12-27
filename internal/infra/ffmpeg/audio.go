@@ -38,12 +38,15 @@ func ExtractOpus(ctx context.Context, inPath string) (string, int, error) {
 		return "", 0, fmt.Errorf("ffmpeg extrair áudio: temporário: %w", err)
 	}
 	outPath := outFile.Name()
-	outFile.Close()
-	os.Remove(outPath) // o ffmpeg cria o arquivo
+	if err := outFile.Close(); err != nil {
+		os.Remove(outPath)
+		return "", 0, fmt.Errorf("fechar temporário: %w", err)
+	}
 
 	args := []string{
-		"-t", strconv.Itoa(maxAudioSeconds), // limita na leitura do input
+		"-loglevel", "error", "-stats",
 		"-i", inPath,
+		"-map", "0:a:0", "-af", "apad=whole_dur=1", "-t", strconv.Itoa(maxAudioSeconds),
 		"-vn",
 		"-c:a", "libopus",
 		"-b:a", "64k",
@@ -62,9 +65,18 @@ func ExtractOpus(ctx context.Context, inPath string) (string, int, error) {
 		if isNoAudioOutput(output) {
 			return "", 0, ErrNoAudioTrack
 		}
-		return "", 0, fmt.Errorf("ffmpeg extrair áudio: %w: %s", err, output)
+		return "", 0, fmt.Errorf("ffmpeg extrair áudio: %w: %.512s", err, output)
 	}
 
+	info, err := os.Stat(outPath)
+	if err != nil {
+		os.Remove(outPath)
+		return "", 0, fmt.Errorf("validar áudio: %w", err)
+	}
+	if info.Size() == 0 || info.Size() > 256<<10 {
+		os.Remove(outPath)
+		return "", 0, fmt.Errorf("tamanho de áudio inválido: %d", info.Size())
+	}
 	return outPath, parseDurationSeconds(stderr.String()), nil
 }
 
@@ -109,8 +121,14 @@ func durationToSeconds(m []string) (float64, bool) {
 	if len(m) < 4 {
 		return 0, false
 	}
-	h, _ := strconv.Atoi(m[1])
-	min, _ := strconv.Atoi(m[2])
+	h, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	min, err := strconv.Atoi(m[2])
+	if err != nil {
+		return 0, false
+	}
 	sec, err := strconv.ParseFloat(m[3], 64)
 	if err != nil {
 		return 0, false

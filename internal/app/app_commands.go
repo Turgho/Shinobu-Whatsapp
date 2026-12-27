@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"os/exec"
 	"time"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/commands"
@@ -43,18 +44,19 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 		Args:        []commands.ArgMeta{{Name: "cidade", Required: true}},
 	}, public.WeatherHandler(geoClient, weatherClient, logger))
 
+	stickers := public.NewStickerHandlers(logger.Named("STICKER"))
 	r.RegisterBatchCommand(commands.CommandMeta{
 		Name:        "sticker",
 		Description: "Gera uma figurinha com base em uma imagem ou vídeo (suporta albums)",
 		Type:        commands.CommandTypeUtility,
-	}, public.StickerCommand, public.StickerAlbumCommand)
+	}, stickers.StickerCommand, stickers.StickerAlbumCommand)
 
 	r.RegisterCommand(commands.CommandMeta{
 		Name:        "stickersom",
 		Description: "Figurinha com som: manda um vídeo com a legenda !ss",
 		Type:        commands.CommandTypeMedia,
 		Private:     false,
-	}, public.AudioStickerHandler())
+	}, stickers.AudioStickerCommand)
 
 	// Service de mídia: executor local (yt-dlp) + cache + fallback túnel.
 	execCfg := &music.YtdlpExecConfig{
@@ -74,7 +76,7 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 	var musicService *music.Service
 	var musicExec *music.Executor
 	if cfg.Music.LocalEnabled {
-		if _, err := os.Stat(execCfg.YtdlpPath); err == nil {
+		if _, err := exec.LookPath(execCfg.YtdlpPath); err == nil {
 			musicExec = music.NewExecutor(execCfg, logger.Named("YTDLP"))
 		} else {
 			logger.Warn("música: yt-dlp local ausente, usando fallback remoto",
@@ -103,7 +105,9 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 		cfg.Music.ServerURL, cfg.Music.APIToken)
 
 	r.RegisterCommand(commands.CommandMeta{
-		Name:        "play",
+		Name: "play",
+		// Reserva tempo para a conversão Opus e o envio após o download.
+		Timeout:     max(180*time.Second, execCfg.LocalTimeout()+time.Minute),
 		Description: "Busca por uma música via nome ou URL",
 		Type:        commands.CommandTypeDownload,
 		Args:        []commands.ArgMeta{{Name: "nome da música ou URL", Required: true}},
@@ -148,7 +152,7 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 			{Name: "efeito", Required: false},
 			{Name: "intensidade", Required: false},
 		},
-	}, public.AudioEffectsCommand)
+	}, public.AudioEffectsCommand(logger.Named("EFEITO")))
 
 	cotacaoClient := cotacao.NewCotacaoClient(cfg.ApiURLs.Cotacao, logger.Named("COTACAO"))
 
@@ -176,7 +180,7 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 
 	r.RegisterCommand(commands.CommandMeta{
 		Name:        "noticia",
-		Description: "Principais notícias do dia",
+		Description: "Notícias do dia ou de um tema específico",
 		Type:        commands.CommandTypeUtility,
 		Private:     false,
 	}, public.NoticiaHandler(aiCfg, loc))
@@ -227,7 +231,7 @@ func registerPublicCommands(r *commands.Router, cfg *configs.Config, aiCfg *ia.C
 		Description: "Converte figurinha de volta em imagem",
 		Type:        commands.CommandTypeMedia,
 		Private:     false,
-	}, public.UnstickerHandler())
+	}, stickers.UnstickerCommand)
 
 	r.RegisterCommand(commands.CommandMeta{
 		Name:        "traduz",

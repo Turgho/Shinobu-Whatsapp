@@ -74,7 +74,7 @@ func (c *Client) Enabled() bool {
 }
 
 // FetchState busca o estado desejado no Console.
-func (c *Client) FetchState(ctx context.Context) (*State, error) {
+func (c *Client) FetchState(ctx context.Context, connected bool) (*State, error) {
 	if !c.Enabled() {
 		return nil, fmt.Errorf("console: sincronização não configurada")
 	}
@@ -84,6 +84,12 @@ func (c *Client) FetchState(ctx context.Context) (*State, error) {
 		return nil, fmt.Errorf("console: criar requisição: %w", err)
 	}
 	req.Header.Set("X-Bot-Token", c.token)
+	status := "disconnected"
+	if connected {
+		status = "connected"
+	}
+	req.Header.Set("X-WhatsApp-Status", status)
+	req.Header.Set("Cache-Control", "no-cache")
 
 	resp, err := c.http.Do(req)
 	if err != nil {

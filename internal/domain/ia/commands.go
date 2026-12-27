@@ -28,7 +28,7 @@ var nluCommandDesc = map[string]string{
 	"agenda":      "lembrete/agendamento. Args: [data+hora, mensagem]",
 	"cotacao":     "cotação de moeda (dólar/euro). Args: [moeda]",
 	"feriado":     "próximos feriados. Args: [UF?] (sigla do estado, ex: SP, RJ)",
-	"noticia":     "últimas notícias. Args: []",
+	"noticia":     "últimas notícias. Args: [tema] ou []",
 	"receita":     "receita culinária. Args: [prato]",
 	"piada":       "piada engraçada. Args: []",
 	"fato":        "fato curioso. Args: []",

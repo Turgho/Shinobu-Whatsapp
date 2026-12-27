@@ -198,6 +198,26 @@ Fluxo internamente: `go test` → build estático (`CGO_ENABLED=0`,
 `-trimpath -ldflags "-s -w"`, ~25 MB) com a versão cravada no binário →
 `git add -A` + commit → tag semver → push do branch e da tag.
 
+### Deploy incremental do bot
+
+Para uma alteração só em Go, com o contêiner já configurado, use a CLI
+autenticada e confira o ID do bot no `squarecloud.app` local.
+
+```bash
+make deploy-bot DRY=1  # compila Linux/amd64 e lista o ZIP sem publicar
+make deploy-bot        # envia só Shinobu e reinicia o bot
+```
+
+O alvo usa `zip`, `unzip` e `npx`. Ele compila a árvore de trabalho atual em um
+diretório temporário, sem alterar o executável versionado ou criar tag.
+Rode `make test` antes de publicar. Para mudanças no script de inicialização,
+nas ferramentas de mídia ou nos dois projetos, publique esses componentes
+separadamente. O próximo deploy por Git volta a usar o binário versionado.
+
+O Console recebe o estado da sessão por `X-WhatsApp-Status` na consulta
+autenticada de comandos a cada 15 segundos. O indicador expira em 45 segundos.
+É preciso configurar `CONSOLE_URL` e `CONSOLE_TOKEN` para ativar a sincronização.
+
 ### Deploy na Square Cloud (CLI)
 
 O deploy padrão continua sendo o **Git deploy** (push em `main` → deploy
@@ -265,7 +285,7 @@ Makefile (mesma validação de bump antes de tocar em git).
 | `!clima <cidade> [data]` (atalho: `!c`, `!tempo`) | Clima atual ou previsão para data futura. Data aceita: "amanhã", "sexta", "28/06", "5 de janeiro" |
 | `!sticker` (atalho: `!s`, `!figurinha`) | Converte imagem ou vídeo em figurinha |
 | `!ss <vídeo>` (atalho: `!stickersom`) | Figurinha com som: manda um vídeo (ou GIF) com a legenda `!ss` e ele separa a trilha de áudio |
-| `!play <nome ou URL>` (atalho: `!p`) | Baixa e envia música como documento com nome e capa do álbum |
+| `!play <nome ou URL>` (atalho: `!p`) | Baixa e envia música como documento OGG com nome e miniatura quando disponível |
 | `!efeito [nome] [intensidade]` (atalho: `!e`) | Aplica efeito em áudio citado. Sem args lista os disponíveis |
 | `!shinobu <texto>` | Conversa com a IA — também ativada mencionando "shinobu" |
 | `!aniversário` (atalho: `!a`, `!aniver`) | Gerencia aniversários do grupo |
@@ -275,7 +295,7 @@ Makefile (mesma validação de bump antes de tocar em git).
 | `!mambo`, `!dio`, `!cafe` | Reproduz áudios OGG estáticos |
 | `!cotacao` (atalho: `!cot`, `!dolar`, `!euro`) | Cotação do dólar e euro em reais |
 | `!feriado` (atalho: `!feriados`) | Próximos feriados nacionais |
-| `!noticia` (atalho: `!news`) | Principais notícias do dia |
+| `!noticia [tema]` (atalho: `!news`) | Notícias do Brasil ou de um tema, como `!noticia tecnologia` |
 | `!receita <prato>` | Busca uma receita culinária |
 | `!piada` | Conta uma piada |
 | `!fato` (atalho: `!curiosidade`) | Compartilha um fato curioso |
@@ -339,6 +359,13 @@ Makefile (mesma validação de bump antes de tocar em git).
 
 ---
 
+### Limites de mídia
+
+- `!sticker` gera WebP de 512 × 512, com limite de 100 KiB para imagens estáticas e 500 KiB para animações de até 10 segundos. A compressão reduz primeiro a qualidade e depois a taxa de 10 para 5 ou 2 fps, se necessário.
+- `!ss` usa áudio Opus mono de 1 a 10 segundos, limitado a 256 KiB. Sem trilha, envia a figurinha comum.
+- `!unsticker` decodifica imagens estáticas em Go. Animações usam WebPMux e FFmpeg, até 300 quadros, 1024 × 1024 e 30 segundos. A saída é MP4 a 30 fps.
+- `!efeito` envia mensagem de voz. O áudio de saída usa Opus mono a 48 kHz e 64 kb/s.
+
 ## IA — Oshino Shinobu
 
 - Personalidade definida via system prompt (sarcástica, direta, natural).
@@ -347,11 +374,14 @@ Makefile (mesma validação de bump antes de tocar em git).
   - Resumo textual por chat (`chat_summaries`) — regenerado a cada 2h com 30+ mensagens
   - Fatos atômicos por usuário (`user_facts`) — extraídos a cada mensagem, expiram em 30 dias
 - Busca web via Tavily com priorização de fontes brasileiras e enriquecimento de queries de preço.
+- Perguntas curtas iniciadas por “e” podem retomar a última busca da mesma pessoa no mesmo chat por até cinco minutos. Exemplo: “quanto custa o iPhone?” seguido de “e o Samsung?”.
+- Conversa com busca, `!noticia` e `!receita` podem anexar até duas fontes retornadas pela Tavily.
+- Em HTTP 429 da Groq, respostas e comandos tentam outro modelo uma vez. Classificação, resumo e fatos fazem uma única tentativa.
 - Tom diferenciado para o owner.
-- **NLU (linguagem natural):** detecta intenção e despacha comandos internamente sem prefixo.
+- **NLU (linguagem natural):** com `bot.intentEnabled` ativo, detecta intenção e despacha comandos internamente sem prefixo.
   Resolve datas relativas ("amanhã", "sexta", "daqui 10 minutos") para ISO8601 antes de despachar.
   - **DMs:** sempre ativa — qualquer mensagem sem prefixo passa pela NLU
-  - **Grupos (default):** só dispara quando "shinobu" ou o JID do bot é mencionado explicitamente
+  - **Grupos (default):** dispara por menção ou resposta direta ao bot
   - **Grupos (`nlpGroupTrigger: true`):** heurísticas adicionais ativas (pergunta com `?`, verbos de intenção, endereçamento direto)
   - `isMentioned` usa match de palavra isolada — "shinobuzinho" não dispara
 
@@ -359,9 +389,9 @@ Makefile (mesma validação de bump antes de tocar em git).
 
 | Uso | Modelo |
 |-----|--------|
-| Conversa e resumo | `qwen/qwen3.6-27b` |
+| Conversa padrão e resumo | `openai/gpt-oss-20b` |
 | Resposta com contexto web | `openai/gpt-oss-120b` |
-| NLU / classificação | `llama-3.1-8b-instant` com `MaxTokens` reduzido |
+| NLU / classificação | `openai/gpt-oss-20b` com `MaxTokens` reduzido |
 
 ---
 
@@ -473,7 +503,7 @@ Regras que o código segue (detalhes em `AGENTS.md`):
     │   ├── geocoding/                       # Nominatim (primário) + Open-Meteo (fallback)
     │   ├── history/                         # Histórico SQLite + user_facts + resumo
     │   ├── ia/                              # Groq, Tavily, NLU, prompts, memória
-    │   │   ├── ia.go                          # Orquestração: AskIA, callGroq, QuickChat
+    │   │   ├── ia.go                          # Orquestração da conversa
     │   │   ├── intent.go                      # DetectIntent (classificação de intenção)
     │   │   ├── prompts.go                     # Personalidade, modos de resposta
     │   │   ├── search.go                      # shouldSearchWeb, classifyNeedsWebSearch

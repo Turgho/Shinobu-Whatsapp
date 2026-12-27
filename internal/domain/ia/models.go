@@ -60,6 +60,7 @@ type IAResponse struct {
 
 // Config agrupa as credenciais e dependências da IA (Groq + Tavily + HTTP).
 type Config struct {
+	searches   searchHistory
 	GroqURL    string
 	GroqKey    string
 	TavilyKey  string

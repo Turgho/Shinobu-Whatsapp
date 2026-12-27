@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"image/color"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -40,26 +41,6 @@ type Info struct {
 	CanvasHeight int
 	Frames       []Frame
 	bgARGB       uint32 // cor de fundo no formato 0xAARRGGBB
-}
-
-// AverageFPS devolve a taxa de frames média da animação (fallback: 10fps).
-func (i *Info) AverageFPS() float64 {
-	var total int
-	for _, f := range i.Frames {
-		total += f.DurationMS
-	}
-	if len(i.Frames) == 0 || total <= 0 {
-		return 10
-	}
-	fps := 1000.0 * float64(len(i.Frames)) / float64(total)
-	// Faixa razoável: evita 0.1fps (frame de 10s) ou 1000fps (duração 1ms).
-	if fps < 1 {
-		return 1
-	}
-	if fps > 30 {
-		return 30
-	}
-	return fps
 }
 
 var (
@@ -94,65 +75,86 @@ func run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Pdeathsig: syscall.SIGTERM,
 	}
-	return cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return out, err
 }
 
 // parseInfo interpreta a saída de `webpmux -info`.
 func parseInfo(out string) (*Info, error) {
-	info := &Info{}
-
-	if m := reCanvas.FindStringSubmatch(out); m != nil {
-		info.CanvasWidth, _ = strconv.Atoi(m[1])
-		info.CanvasHeight, _ = strconv.Atoi(m[2])
+	canvas, count := reCanvas.FindStringSubmatch(out), reFrames.FindStringSubmatch(out)
+	if canvas == nil || count == nil {
+		return nil, fmt.Errorf("webpmux: metadados de animação ausentes")
+	}
+	n, err := strconv.Atoi(count[1])
+	if err != nil || n < 1 || n > 300 {
+		return nil, fmt.Errorf("webpmux: quantidade de quadros inválida: %s", count[1])
+	}
+	info := &Info{Frames: make([]Frame, 0, n)}
+	if _, err := fmt.Sscanf(canvas[1]+" "+canvas[2], "%d %d", &info.CanvasWidth, &info.CanvasHeight); err != nil {
+		return nil, fmt.Errorf("webpmux: dimensões inválidas: %w", err)
+	}
+	if info.CanvasWidth <= 0 || info.CanvasHeight <= 0 {
+		return nil, fmt.Errorf("webpmux: canvas vazio")
 	}
 	if m := reBGColor.FindStringSubmatch(out); m != nil {
 		v, err := strconv.ParseUint(m[1], 16, 32)
-		if err == nil {
-			info.bgARGB = uint32(v)
+		if err != nil {
+			return nil, fmt.Errorf("webpmux: cor inválida: %w", err)
 		}
+		info.bgARGB = uint32(v)
 	}
-	if m := reFrames.FindStringSubmatch(out); m != nil {
-		count, _ := strconv.Atoi(m[1])
-		// Limite de segurança: um sticker animado típico tem <100 frames.
-		// Acima disso (webp corrompido ou não-sticker) paramos aqui em vez
-		// de estourar disco/RAM com N processos.
-		if count > 300 {
-			count = 300
-		}
-		info.Frames = make([]Frame, 0, count)
-	}
-
 	for _, line := range strings.Split(out, "\n") {
 		m := reLine.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
-		idx, _ := strconv.Atoi(m[1])
-		if idx > 300 {
-			break
+		f := Frame{Dispose: strings.ToLower(m[8]), Blend: strings.ToLower(m[9])}
+		for i, target := range map[int]*int{1: &f.Index, 2: &f.Width, 3: &f.Height, 5: &f.X, 6: &f.Y, 7: &f.DurationMS} {
+			value, err := strconv.Atoi(m[i])
+			if err != nil {
+				return nil, fmt.Errorf("webpmux: valor inválido: %w", err)
+			}
+			*target = value
 		}
-		width, _ := strconv.Atoi(m[2])
-		height, _ := strconv.Atoi(m[3])
-		x, _ := strconv.Atoi(m[5])
-		y, _ := strconv.Atoi(m[6])
-		dur, _ := strconv.Atoi(m[7])
-
-		info.Frames = append(info.Frames, Frame{
-			Index:      idx,
-			Width:      width,
-			Height:     height,
-			X:          x,
-			Y:          y,
-			DurationMS: dur,
-			Dispose:    strings.ToLower(m[8]),
-			Blend:      strings.ToLower(m[9]),
-		})
+		if f.Index != len(info.Frames)+1 || f.Index > n || f.Width == 0 || f.Height == 0 ||
+			f.X > info.CanvasWidth-f.Width || f.Y > info.CanvasHeight-f.Height ||
+			(f.Dispose != "none" && f.Dispose != "background") || (f.Blend != "yes" && f.Blend != "no") {
+			return nil, fmt.Errorf("webpmux: quadro %d inválido", f.Index)
+		}
+		info.Frames = append(info.Frames, f)
 	}
-
-	if info.CanvasWidth == 0 || len(info.Frames) == 0 {
-		return nil, fmt.Errorf("webpmux: saída inesperada em -info")
+	if len(info.Frames) != n {
+		return nil, fmt.Errorf("webpmux: esperados %d quadros, recebidos %d", n, len(info.Frames))
 	}
 	return info, nil
+}
+
+// SetEXIF só substitui o original após o webpmux concluir a gravação.
+func SetEXIF(ctx context.Context, path string, data []byte) error {
+	file, err := os.CreateTemp("", "sticker-*.exif")
+	if err != nil {
+		return fmt.Errorf("webpmux: criar EXIF: %w", err)
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return fmt.Errorf("webpmux: gravar EXIF: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("webpmux: fechar EXIF: %w", err)
+	}
+	tmp := path + ".tmp.webp"
+	defer os.Remove(tmp)
+	if out, err := run(ctx, "-set", "exif", file.Name(), path, "-o", tmp); err != nil {
+		return fmt.Errorf("webpmux: aplicar EXIF: %w: %.512s", err, out)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("webpmux: substituir figurinha: %w", err)
+	}
+	return nil
 }
 
 // Background devolve a cor de fundo do WebP. Fundo com alfa baixo vira preto

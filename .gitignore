@@ -28,16 +28,11 @@ go.work.sum
 
 # ─── Banco de dados ──────────────────────────────────────────────────────────
 # Gerado automaticamente na primeira execução — contém credenciais do WhatsApp
-storage/storage.db
-storage/storage.db-shm
-storage/storage.db-wals
+/storage/
+/assets/info/disabled_commands.json
 
 # ─── IA / Modelfile ──────────────────────────────────────────────────────────
 Modelfile
-storage/message_history.db
-storage/message_history.db-shm
-storage/message_history.db-wal
-storage/music-cache/
 
 # ─── Configuração ────────────────────────────────────────────────────────────
 # Nunca commitar credenciais ou configurações locais

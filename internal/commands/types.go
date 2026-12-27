@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"errors"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types/events"
@@ -66,11 +67,12 @@ const (
 // CommandMeta contém os metadados de um comando.
 // É usado para registro, validação de permissões e geração automática do menu.
 type CommandMeta struct {
-	Name        string      // chave do comando, ex: "clima"
-	Description string      // descrição exibida no menu
-	Type        CommandType // categoria do comando
-	Args        []ArgMeta   // argumentos esperados, em ordem
-	Private     bool        // se true, apenas owner/admins podem executar
+	Timeout     time.Duration // Zero usa o limite padrão do roteador.
+	Name        string        // chave do comando, ex: "clima"
+	Description string        // descrição exibida no menu
+	Type        CommandType   // categoria do comando
+	Args        []ArgMeta     // argumentos esperados, em ordem
+	Private     bool          // se true, apenas owner/admins podem executar
 }
 
 // command acopla metadados públicos ao HandlerFunc registrado no Router.

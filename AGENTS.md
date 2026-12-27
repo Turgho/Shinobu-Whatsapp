@@ -327,16 +327,16 @@ Fallback para ambíguos: `coloca` → play, `manda` → agenda, `conta` sozinho 
 
 ### Sticker / figurinha (inclui audio sticker)
 - `!sticker` (`internal/commands/public/sticker.go`): imagem/vídeo →
-  `sticker.ConvertToWebP` (512×512; animado 6s/10fps) →
+  `sticker.ConvertToWebP` (512×512; animado até 10s, 10 fps com redução para 5 ou 2 fps se necessário) →
   `client.Upload(ctx, webp, whatsmeow.MediaImage)` → `whatsapp.SendSticker`
 - `!ss` / `!stickersom` (`sticker_audio.go`): vídeo/GIF → **separa a trilha**
-  (`ffmpeg.ExtractOpus`: OGG Opus 64k/48k/mono, cortado em 7s) + gera a
+  (`ffmpeg.ExtractOpus`: OGG Opus 64k/48k/mono, cortado em 10s) + gera a
   figurinha → upload da imagem (`MediaImage`) e do som (`MediaAudio`) →
   `whatsapp.SendAudioSticker`
   - Entrada: vídeo (ou GIF) **com legenda `!ss`**, ou `!ss` citando o vídeo
   - Arquivo **sem trilha de áudio** (`ffmpeg.ErrNoAudioTrack`): envia a
     figurinha comum + aviso (`msgAudioStickerNoAudio`) — fallback, não erro
-  - O WhatsApp valida o som: OGG/Opus, 1–7s, ≤256KB. A imagem é ≤1MB, 512×512
+  - O WhatsApp valida o som: OGG/Opus, 1–10s, ≤256 KiB. WebP de 512×512 com até 100 KiB estático ou 500 KiB animado, incluindo EXIF
 - **Formato do audio sticker** (`whatsapp/sticker.go` → `SendAudioSticker`):
   ```
   Message.AudioStickerMessage (campo 134) = FutureProofMessage{Message:

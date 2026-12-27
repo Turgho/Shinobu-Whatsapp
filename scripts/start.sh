@@ -21,8 +21,13 @@ POT_LOG="storage/bgutil-pot-server.log"
 DENO="./bin/deno"
 BOT="./Shinobu"
 
-mkdir -p storage
-: > "$POT_LOG"
+if [ ! -x "$BOT" ]; then
+    echo "[start.sh] $BOT ausente ou sem permissão de execução. Confira o build e o deploy." >&2
+    exit 1
+fi
+
+mkdir -p storage || exit 1
+: > "$POT_LOG" || exit 1
 
 # Servidor já vivo (ex.: processo órfão de um boot anterior)? Não duplica.
 port_open() {

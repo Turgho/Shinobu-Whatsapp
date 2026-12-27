@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -25,6 +24,7 @@ import (
 	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/configs"
 	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/database"
 	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/uptime"
+	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/version"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 	"go.uber.org/zap"
@@ -104,6 +104,7 @@ func Run() error {
 		Model: cfg.IA.Model,
 	}
 	r.SetAIConfig(aiCfg)
+	logger.Info("Inicializando Shinobu", zap.String("versao", version.Version), zap.String("modelo", aiCfg.ConversationModel()), zap.Bool("pesquisa", aiCfg.TavilyKey != ""), zap.Bool("musica_local", cfg.Music.LocalEnabled))
 
 	r.StartRateLimitCleanup(ctx)
 
@@ -169,7 +170,9 @@ func Run() error {
 	// Sincronização com o Shinobu Console (controle remoto dos comandos).
 	// Sem CONSOLE_URL/CONSOLE_TOKEN, o bot funciona só com o estado local.
 	consoleClient := console.NewClient(cfg.Console.URL, cfg.Console.Token, logger)
-	console.NewSyncer(consoleClient, r, logger).Start(ctx)
+	console.NewSyncer(consoleClient, r, func() bool {
+		return client.WAClient.IsConnected() && client.WAClient.IsLoggedIn()
+	}, logger).Start(ctx)
 
 	// !shutdown encerra o bot de forma limpa: cancela o contexto raiz, o
 	// que faz o Listen() voltar e os defer rodarem (logger.Sync, db.Close).
@@ -281,31 +284,23 @@ func buildRouter(ctx context.Context, cfg *configs.Config, waClient *whatsmeow.C
 }
 
 func checkDeps(cfg *configs.Config) error {
-	deps := []struct {
-		path string
-		name string
-	}{
-		{"./bin/ffmpeg", "ffmpeg"},
-		{"./bin/webpmux", "webpmux"},
-	}
-
-	// O yt-dlp e o deno só são usados no processamento local de música —
-	// com localEnabled=false (fallback do notebook) não são necessários.
+	// As ferramentas de figurinha são empacotadas com o bot. O yt-dlp
+	// pode usar outros caminhos, definidos na seção music.
+	paths := []string{"./bin/ffmpeg", "./bin/webpmux"}
 	if cfg.Music.LocalEnabled {
-		deps = append(deps,
-			struct {
-				path string
-				name string
-			}{"./bin/yt-dlp", "yt-dlp"},
-			struct {
-				path string
-				name string
-			}{"./bin/deno", "deno"},
-		)
+		paths = append(paths, cfg.Music.YtdlpPath)
+		if cfg.Music.FfmpegPath != "./bin/ffmpeg" {
+			paths = append(paths, cfg.Music.FfmpegPath)
+		}
+		deno := cfg.Music.DenoPath
+		if deno == "" {
+			deno = "deno"
+		}
+		paths = append(paths, deno)
 	}
-	for _, d := range deps {
-		if _, err := exec.LookPath(d.path); err != nil {
-			return fmt.Errorf("%s não encontrado em %s (execute a partir da raiz do projeto ou ajuste o path)", d.name, d.path)
+	for _, path := range paths {
+		if _, err := exec.LookPath(path); err != nil {
+			return fmt.Errorf("dependência %q indisponível: %w", path, err)
 		}
 	}
 	return nil

@@ -4,7 +4,7 @@ bot:
   environment: "development"
   timezone: "America/Sao_Paulo"
   nlpGroupTrigger: false  # se true, NLU dispara em grupo sem mencionar Shinobu (default: false)
-  intentEnabled: false    # se false, desativa NLU/DetectIntent — só prefixo e menção direta funcionam
+  intentEnabled: false    # false mantém a conversa por menção, resposta ao bot ou DM sem classificar comandos
   normalStickerChance: 0.2  # chance de enviar sticker aleatório nas respostas normais (0-1)
   normalStickerBlacklist: [] # nomes de stickers excluídos do sorteio
 
@@ -28,6 +28,11 @@ apiUrls:
   weather: "https://api.open-meteo.com/v1/forecast"
   cotacao: "https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL"
   feriado: "https://feriadosapi.com"
+
+# Contagem opcional do comando !mikael.
+mikael:
+  lid: ""
+  groups: []
 
 scheduledJobs:
   - name: "sextou"
@@ -81,7 +86,7 @@ ia:
 # IA_MODEL=openai/gpt-oss-20b   # ou qwen/qwen3.8-27b para testar personalidade
 # TAVILY_API_KEY=tvly-...
 # MUSIC_SERVER_URL=http://...
-# MUSIC_API_TOKEN=token_...
+# API_AUTH_TOKEN=token_...        # também aceita MUSIC_API_TOKEN
 # MUSIC_LOCAL_ENABLED=true         # processamento local yt-dlp (padrão: true)
 # MUSIC_MAX_FILE_MB=25             # limite de tamanho do arquivo
 # MUSIC_MAX_CONCURRENT=1           # downloads simultâneos
@@ -91,7 +96,18 @@ ia:
 # OWNER_NUMBER=5511999999999
 # FERIADOS_API_KEY=sk_live_...
 # OWNER_JID=jid_do_dono@lid
-# DB_DSN=file:storage/storage.db?_foreign_keys=on
+# DB_DSN=file:storage/storage.db?_pragma=foreign_keys(1)
 # LOG_LEVEL=debug
+# BOT_TIMEZONE=America/Sao_Paulo
+# BOT_NLP_GROUP_TRIGGER=false
+# BOT_INTENT_ENABLED=false
+# BOT_NORMAL_STICKER_CHANCE=0.2
+# CONSOLE_URL=https://seu-console.example
+# CONSOLE_TOKEN=...
+# YTDLP_PLUGIN_DIRS=./bin/yt-dlp-plugins
+# MUSIC_COOKIES_PATH=cookies.txt
+# MUSIC_CACHE_DIR=storage/music-cache
+# MUSIC_TMP_DIR=/tmp
+# FFMPEG_PATH=./bin/ffmpeg         # usado pelo yt-dlp
 # COMMAND_PREFIX=!
 # ENVIRONMENT=development

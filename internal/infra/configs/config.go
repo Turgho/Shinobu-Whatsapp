@@ -1,14 +1,16 @@
 package configs
 
 import (
+	"errors"
 	"fmt"
-	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/identity"
 	"github.com/joho/godotenv"
 	"github.com/spf13/viper"
+	"go.uber.org/zap/zapcore"
 )
 
 type Config struct {
@@ -82,7 +84,10 @@ type ApiURLs struct {
 // Retorna erro quando algo essencial falta — o bot não sobe em configuração
 // inválida (falha no boot, não no meio do uso).
 func Load() (*Config, error) {
-	_ = godotenv.Load()
+	env, err := godotenv.Read(".env")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("config: ler .env: %w", err)
+	}
 
 	// Instância própria: o viper global acumula paths e defaults entre
 	// chamadas (e entre testes), o que torna o carregamento imprevisível.
@@ -91,8 +96,10 @@ func Load() (*Config, error) {
 	v.SetConfigType("yaml")
 	v.AddConfigPath(".")
 
-	// -1 = "não configurado" (o valor 0 é válido: desliga os stickers).
-	v.SetDefault("bot.normalStickerChance", -1)
+	v.SetDefault("bot.normalStickerChance", 0.2)
+	v.SetDefault("bot.timezone", "America/Sao_Paulo")
+	v.SetDefault("database.driver", "sqlite")
+	v.SetDefault("log.level", "info")
 
 	// Defaults do subsistema de mídia.
 	v.SetDefault("music.localEnabled", true)
@@ -114,45 +121,55 @@ func Load() (*Config, error) {
 	// entra se o arquivo existir; "" desativa.
 	v.SetDefault("music.cookiesPath", "cookies.txt")
 
-	// Mapeamento de env vars → chaves viper
-	v.BindEnv("bot.prefix", "COMMAND_PREFIX")
-	v.BindEnv("bot.environment", "ENVIRONMENT")
-	v.BindEnv("log.level", "LOG_LEVEL")
-	v.BindEnv("database.dsn", "DB_DSN")
-	v.BindEnv("usersjid.owner", "OWNER_JID")
-
-	// Música
-	v.BindEnv("music.serverUrl", "MUSIC_SERVER_URL")
-	v.BindEnv("music.apiToken", "API_AUTH_TOKEN")
-	v.BindEnv("music.localEnabled", "MUSIC_LOCAL_ENABLED")
-	v.BindEnv("music.ytdlpPath", "YTDLP_PATH")
-	v.BindEnv("music.ffmpegPath", "FFMPEG_PATH")
-	v.BindEnv("music.denoPath", "DENO_PATH")
-	v.BindEnv("music.pluginDirs", "YTDLP_PLUGIN_DIRS")
-	v.BindEnv("music.cookiesPath", "MUSIC_COOKIES_PATH")
-	v.BindEnv("music.proxy", "YTDLP_PROXY")
-	v.BindEnv("music.tmpDir", "MUSIC_TMP_DIR")
-	v.BindEnv("music.cacheDir", "MUSIC_CACHE_DIR")
-	v.BindEnv("music.maxFileMB", "MUSIC_MAX_FILE_MB")
-	v.BindEnv("music.maxDownloads", "MUSIC_MAX_CONCURRENT")
-	v.BindEnv("music.timeoutSec", "MUSIC_TIMEOUT_SEC")
-
-	// APIs — path canônico (o mesmo do YAML). O path legado "apicalls.*"
-	// continua lido como fallback para não quebrar quem já configurou.
-	v.BindEnv("owner.number", "OWNER_NUMBER")
-	v.BindEnv("feriados.apiKey", "FERIADOS_API_KEY")
-	v.BindEnv("groq.url", "GROQ_URL")
-	v.BindEnv("groq.apiKey", "GROQ_API_KEY")
-	v.BindEnv("tavily.apiKey", "TAVILY_API_KEY")
-	v.BindEnv("ia.model", "IA_MODEL")
-
-	// Console (controle remoto dos comandos)
-	v.BindEnv("console.url", "CONSOLE_URL")
-	v.BindEnv("console.token", "CONSOLE_TOKEN")
+	// Ambiente do processo > .env > YAML > padrões. Nunca exporta chaves
+	// do .env para os processos filhos do bot.
+	for key, name := range map[string]string{
+		"bot.prefix":              "COMMAND_PREFIX",
+		"bot.environment":         "ENVIRONMENT",
+		"log.level":               "LOG_LEVEL",
+		"database.dsn":            "DB_DSN",
+		"usersjid.owner":          "OWNER_JID",
+		"music.serverUrl":         "MUSIC_SERVER_URL",
+		"music.apiToken":          "API_AUTH_TOKEN",
+		"music.localEnabled":      "MUSIC_LOCAL_ENABLED",
+		"music.ytdlpPath":         "YTDLP_PATH",
+		"music.ffmpegPath":        "FFMPEG_PATH",
+		"music.denoPath":          "DENO_PATH",
+		"music.pluginDirs":        "YTDLP_PLUGIN_DIRS",
+		"music.cookiesPath":       "MUSIC_COOKIES_PATH",
+		"music.proxy":             "YTDLP_PROXY",
+		"music.tmpDir":            "MUSIC_TMP_DIR",
+		"music.cacheDir":          "MUSIC_CACHE_DIR",
+		"music.maxFileMB":         "MUSIC_MAX_FILE_MB",
+		"music.maxDownloads":      "MUSIC_MAX_CONCURRENT",
+		"music.timeoutSec":        "MUSIC_TIMEOUT_SEC",
+		"owner.number":            "OWNER_NUMBER",
+		"feriados.apiKey":         "FERIADOS_API_KEY",
+		"groq.url":                "GROQ_URL",
+		"groq.apiKey":             "GROQ_API_KEY",
+		"tavily.apiKey":           "TAVILY_API_KEY",
+		"ia.model":                "IA_MODEL",
+		"console.url":             "CONSOLE_URL",
+		"console.token":           "CONSOLE_TOKEN",
+		"bot.timezone":            "BOT_TIMEZONE",
+		"bot.nlpGroupTrigger":     "BOT_NLP_GROUP_TRIGGER",
+		"bot.intentEnabled":       "BOT_INTENT_ENABLED",
+		"bot.normalStickerChance": "BOT_NORMAL_STICKER_CHANCE",
+	} {
+		value := firstNonEmpty(os.Getenv(name), env[name])
+		if name == "API_AUTH_TOKEN" {
+			value = firstNonEmpty(os.Getenv(name), os.Getenv("MUSIC_API_TOKEN"), env[name], env["MUSIC_API_TOKEN"])
+		}
+		if value != "" {
+			v.Set(key, value)
+		}
+	}
 
 	if err := v.ReadInConfig(); err != nil {
-		// Sem YAML: segue só com env/default (deploy mínimo).
-		log.Println("config.yaml não encontrado, usando env/default")
+		var missing viper.ConfigFileNotFoundError
+		if !errors.As(err, &missing) {
+			return nil, fmt.Errorf("config: ler config.yaml: %w", err)
+		}
 	}
 
 	cfg := &Config{}
@@ -160,51 +177,11 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("erro ao carregar config: %w", err)
 	}
 
-	// Default para timezone
-	if cfg.Bot.Timezone == "" {
-		cfg.Bot.Timezone = "America/Sao_Paulo"
-	}
-
-	// Default para chance de sticker aleatório. O valor -1 significa
-	// "não configurado" (o YAML não traz a chave) — assim o usuário pode
-	// desabilitar de verdade configurando 0.
-	if cfg.Bot.NormalStickerChance < 0 {
-		cfg.Bot.NormalStickerChance = 0.2
-	}
-
-	// Preenche campos que vieram de env vars mas não tem chave mapstructure no struct
-	// Canonical primeiro; o path legado "apicalls.*" é o fallback (config
-	// de quem rodou a versão anterior continua funcionando).
-	cfg.Groq = GroqConfig{
-		URL:    firstNonEmpty(v.GetString("groq.url"), v.GetString("apicalls.groq.url")),
-		APIKey: firstNonEmpty(v.GetString("groq.apiKey"), v.GetString("apicalls.groq.apiKey")),
-	}
-	cfg.IA = IAConfig{
-		Model: v.GetString("ia.model"),
-	}
-	cfg.Console = ConsoleConfig{
-		URL:   v.GetString("console.url"),
-		Token: v.GetString("console.token"),
-	}
-	cfg.Tavily = TavilyConfig{
-		APIKey: firstNonEmpty(v.GetString("tavily.apiKey"), v.GetString("apicalls.tavily.apiKey")),
-	}
-	cfg.Music = MusicConfig{
-		ServerURL:    v.GetString("music.serverUrl"),
-		APIToken:     v.GetString("music.apiToken"),
-		LocalEnabled: v.GetBool("music.localEnabled"),
-		YtdlpPath:    v.GetString("music.ytdlpPath"),
-		FfmpegPath:   v.GetString("music.ffmpegPath"),
-		DenoPath:     v.GetString("music.denoPath"),
-		PluginDirs:   v.GetString("music.pluginDirs"),
-		CookiesPath:  v.GetString("music.cookiesPath"),
-		Proxy:        v.GetString("music.proxy"),
-		TmpDir:       v.GetString("music.tmpDir"),
-		CacheDir:     v.GetString("music.cacheDir"),
-		MaxFileMB:    v.GetInt("music.maxFileMB"),
-		MaxDownloads: v.GetInt("music.maxDownloads"),
-		TimeoutSec:   v.GetInt("music.timeoutSec"),
-	}
+	// Aceita os caminhos legados quando a chave canônica está ausente.
+	cfg.Groq.URL = firstNonEmpty(cfg.Groq.URL, v.GetString("apicalls.groq.url"))
+	cfg.Groq.APIKey = firstNonEmpty(cfg.Groq.APIKey, v.GetString("apicalls.groq.apiKey"))
+	cfg.Tavily.APIKey = firstNonEmpty(cfg.Tavily.APIKey, v.GetString("apicalls.tavily.apiKey"))
+	cfg.Feriados.APIKey = firstNonEmpty(cfg.Feriados.APIKey, v.GetString("apicalls.feriados.apiKey"))
 	// Identidade do dono: número vem de OWNER_NUMBER (path legado
 	// "apicalls.owner.number"), JID vem de usersJID.owner (YAML ou
 	// OWNER_JID). As duas formas são aceitas na comparação.
@@ -212,10 +189,6 @@ func Load() (*Config, error) {
 		Number: firstNonEmpty(v.GetString("owner.number"), v.GetString("apicalls.owner.number")),
 		JID:    v.GetString("usersjid.owner"),
 	}
-	cfg.Feriados = FeriadosConfig{
-		APIKey: firstNonEmpty(v.GetString("feriados.apiKey"), v.GetString("apicalls.feriados.apiKey")),
-	}
-
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -235,10 +208,20 @@ func firstNonEmpty(values ...string) string {
 // validate confere os campos essenciais da configuração. Falha no boot é
 // melhor do que o bot subir "saudável" e falhar no primeiro comando.
 func (c *Config) validate() error {
-	if c.Bot.Prefix == "" {
+	if c.Bot.NormalStickerChance < 0 || c.Bot.NormalStickerChance > 1 {
+		return fmt.Errorf("config: bot.normalStickerChance deve ficar entre 0 e 1")
+	}
+	if c.Music.LocalEnabled && (c.Music.MaxDownloads <= 0 || c.Music.MaxFileMB <= 0 || c.Music.TimeoutSec <= 0) {
+		return fmt.Errorf("config: music.maxDownloads, maxFileMB e timeoutSec devem ser positivos")
+	}
+	var level zapcore.Level
+	if err := level.UnmarshalText([]byte(c.Log.Level)); err != nil {
+		return fmt.Errorf("config: log.level inválido: %w", err)
+	}
+	if strings.TrimSpace(c.Bot.Prefix) == "" {
 		return fmt.Errorf("config: bot.prefix é obrigatório (ex.: !)")
 	}
-	if c.Database.Dsn == "" {
+	if strings.TrimSpace(c.Database.Dsn) == "" {
 		return fmt.Errorf("config: database.dsn é obrigatório")
 	}
 	if c.Bot.Timezone == "" {
@@ -253,7 +236,7 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// Configurações carregadas de env vars / viper (sem mapstructure no yaml)
+// Configurações de serviços externos.
 type GroqConfig struct {
 	URL    string `mapstructure:"url"`
 	APIKey string `mapstructure:"apiKey"`
@@ -295,10 +278,6 @@ type MusicConfig struct {
 	MaxFileMB    int    `mapstructure:"maxFileMB"`
 	MaxDownloads int    `mapstructure:"maxDownloads"`
 	TimeoutSec   int    `mapstructure:"timeoutSec"`
-}
-
-type OwnerConfig struct {
-	Number string `mapstructure:"number"`
 }
 
 type FeriadosConfig struct {

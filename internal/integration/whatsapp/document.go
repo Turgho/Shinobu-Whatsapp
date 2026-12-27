@@ -20,6 +20,7 @@ func SendDocument(
 	mimetype string,
 	filename string,
 	caption string,
+	thumbnail []byte,
 	reply bool,
 ) error {
 	return withTyping(ctx, client, evt, types.ChatPresenceMediaText, func() error {
@@ -29,6 +30,7 @@ func SendDocument(
 				DirectPath:    proto.String(uploaded.DirectPath),
 				MediaKey:      uploaded.MediaKey,
 				Mimetype:      proto.String(mimetype),
+				JPEGThumbnail: thumbnail,
 				FileName:      proto.String(filename),
 				FileEncSHA256: uploaded.FileEncSHA256,
 				FileSHA256:    uploaded.FileSHA256,

@@ -81,7 +81,7 @@ func (j *DynamicJob) Run(ctx context.Context) error {
 	j.logger.Info("Lembrete enviado",
 		zap.String("job_id", j.ID),
 		zap.String("chat", j.ChatJID),
-		zap.String("message", j.Message),
+		zap.Int("message_bytes", len(j.Message)),
 	)
 	return nil
 }

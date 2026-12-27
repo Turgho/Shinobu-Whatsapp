@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Turgho/Shinobu-Whatsapp/internal/commands"
+	"github.com/Turgho/Shinobu-Whatsapp/internal/infra/gosafe"
 	"go.uber.org/zap"
 )
 
@@ -20,17 +21,18 @@ const (
 
 // Syncer mantém o estado dos comandos do bot em sincronia com o Console.
 type Syncer struct {
-	client *Client
-	router *commands.Router
-	log    *zap.Logger
+	client    *Client
+	connected func() bool
+	router    *commands.Router
+	log       *zap.Logger
 }
 
 // NewSyncer cria o sincronizador.
-func NewSyncer(client *Client, router *commands.Router, log *zap.Logger) *Syncer {
+func NewSyncer(client *Client, router *commands.Router, connected func() bool, log *zap.Logger) *Syncer {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &Syncer{client: client, router: router, log: log.Named("SYNC")}
+	return &Syncer{connected: connected, client: client, router: router, log: log.Named("SYNC")}
 }
 
 // Start roda a sincronização em background (goroutine com recover).
@@ -40,13 +42,7 @@ func (s *Syncer) Start(ctx context.Context) {
 		return
 	}
 
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				s.log.Error("panic na sincronização", zap.Any("panic", r))
-			}
-		}()
-
+	gosafe.Go(s.log, func() {
 		ticker := time.NewTicker(PollInterval)
 		defer ticker.Stop()
 
@@ -68,12 +64,12 @@ func (s *Syncer) Start(ctx context.Context) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 }
 
 // poll busca o estado desejado e aplica no bot.
 func (s *Syncer) poll(ctx context.Context) {
-	state, err := s.client.FetchState(ctx)
+	state, err := s.client.FetchState(ctx, s.connected())
 	if err != nil {
 		s.log.Warn("Falha ao buscar estado no Console", zap.Error(err))
 		return
